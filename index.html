@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#142a24">
+  <title>보드게임 다섯판 — 오목·체스·장기·바둑·알까기</title>
+  <meta name="description" content="한 기기에서 둘이, 또는 참가 링크로 함께 하는 오목·체스·장기·바둑·알까기">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23dfae62'/%3E%3Ccircle cx='12' cy='20' r='8' fill='%2317171a'/%3E%3Ccircle cx='21' cy='12' r='8' fill='%23f7f4ec'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header>
+    <button id="back" aria-label="뒤로" hidden>←</button>
+    <h1 id="title">보드게임 다섯판</h1>
+    <button id="sound" aria-label="소리 켜고 끄기">🔊</button>
+    <button id="full" aria-label="전체 화면">⛶</button>
+  </header>
+
+  <main id="home" hidden>
+    <div id="cards"></div>
+    <div id="options"></div>
+    <div id="actions"></div>
+    <div id="joinbox">
+      <form id="join">
+        <label for="code">방 코드로 참가</label>
+        <input id="code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD">
+        <button type="submit">참가</button>
+      </form>
+    </div>
+  </main>
+
+  <main id="game" hidden>
+    <div id="room" hidden>
+      <span class="led"></span>
+      <b id="room-code"></b>
+      <span id="room-status"></span>
+      <button id="share">링크 보내기</button>
+    </div>
+    <div id="table">
+      <div id="top" class="player"></div>
+      <div id="board-wrap"><canvas id="board"></canvas></div>
+      <div id="bottom" class="player"></div>
+      <div id="side">
+        <p id="status" role="status"></p>
+        <div id="controls"></div>
+        <div id="toggles"></div>
+      </div>
+    </div>
+  </main>
+
+  <div id="modal" hidden>
+    <div role="dialog" aria-modal="true">
+      <p id="modal-text"></p>
+      <div id="modal-buttons"></div>
+    </div>
+  </div>
+  <div id="toast" aria-live="polite"></div>
+
+  <script src="vendor/peerjs.min.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

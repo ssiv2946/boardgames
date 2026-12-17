@@ -1,0 +1,106 @@
+:root {
+  --bg: #10221d;
+  --panel: #19332b;
+  --line: #2c4d42;
+  --text: #f2ead8;
+  --dim: #9db5a9;
+  --gold: #e6b566;
+  --red: #e4572e;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  background: radial-gradient(120% 90% at 50% 0%, #1d3c32 0%, var(--bg) 70%) fixed var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic", sans-serif;
+  min-height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  touch-action: manipulation;
+  word-break: keep-all;
+}
+button, select, input { font: inherit; color: inherit; }
+button {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 14px;
+  cursor: pointer;
+  min-height: 42px;
+}
+button:hover:not(:disabled) { border-color: var(--gold); }
+button:disabled { opacity: .38; cursor: default; }
+button.primary { background: var(--gold); border-color: var(--gold); color: #221503; font-weight: 700; }
+button.primary.alt { background: transparent; color: var(--gold); }
+button.on { border-color: var(--gold); color: var(--gold); }
+:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+
+header { display: flex; align-items: center; gap: 8px; padding: 10px 14px; max-width: 1200px; margin: 0 auto; }
+header h1 { flex: 1; font-size: 1.15rem; letter-spacing: -.01em; }
+header button { min-width: 42px; padding: 6px 10px; }
+
+#home { max-width: 760px; margin: 0 auto; padding: 8px 14px 40px; display: flex; flex-direction: column; gap: 16px; }
+#cards { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
+.card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 8px; border-radius: 16px; }
+.card canvas { width: 100%; max-width: 96px; height: auto; border-radius: 12px; }
+.card b { font-size: 1.05rem; }
+.card span { font-size: .75rem; color: var(--dim); text-align: center; }
+.card.on { border-color: var(--gold); background: #23443a; box-shadow: 0 0 0 2px var(--gold); }
+#options { display: flex; flex-direction: column; gap: 8px; }
+#options label { display: flex; align-items: center; gap: 12px; }
+#options label span { width: 7.5em; color: var(--dim); font-size: .9rem; flex: none; }
+#options select, #code { flex: 1; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px; min-height: 42px; }
+#options option { background: var(--panel); }
+#actions { display: flex; flex-wrap: wrap; gap: 10px; }
+#actions button { flex: 1 1 200px; min-height: 52px; font-size: 1.05rem; }
+#join { display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line); padding-top: 16px; }
+#join label { color: var(--dim); font-size: .9rem; }
+#code { text-transform: uppercase; letter-spacing: .3em; font-weight: 700; max-width: 160px; }
+
+#game { max-width: 1200px; margin: 0 auto; padding: 0 10px 24px; }
+#room { display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 6px 8px 6px 14px; margin-bottom: 8px; }
+#room .led { width: 10px; height: 10px; border-radius: 50%; background: var(--red); flex: none; }
+#room.ok .led { background: #4cc38a; }
+#room b { letter-spacing: .18em; color: var(--gold); }
+#room-status { flex: 1; font-size: .85rem; color: var(--dim); }
+#room button { padding: 4px 10px; min-height: 34px; font-size: .9rem; flex: none; }
+
+#table { display: flex; flex-direction: column; gap: 8px; }
+#board-wrap { display: flex; justify-content: center; min-width: 0; }
+#board { border-radius: 10px; box-shadow: 0 12px 30px rgba(0,0,0,.45); touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.player { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 12px; border: 1px solid transparent; background: rgba(0,0,0,.2); min-height: 42px; }
+.player.gone { visibility: hidden; }
+.player.turn { border-color: var(--gold); background: #23443a; }
+.player b { white-space: nowrap; }
+.player .info { flex: 1; color: var(--dim); font-size: .9rem; min-width: 0; }
+.player em { font-style: normal; color: var(--gold); font-weight: 700; font-size: .9rem; white-space: nowrap; }
+.chip { width: 16px; height: 16px; border-radius: 50%; background: #16161a; border: 1px solid #777; flex: none; }
+.chip.s1, .chip.chess.s0 { background: #f4f1e8; }
+.chip.chess.s1 { background: #16161a; }
+.chip.janggi.s0 { background: #1f8a5c; }
+.chip.janggi.s1 { background: #c0392b; }
+#side { display: flex; flex-direction: column; gap: 8px; }
+#status { text-align: center; font-weight: 600; min-height: 1.5em; }
+#controls, #toggles { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+#toggles button { font-size: .85rem; min-height: 34px; padding: 4px 10px; color: var(--dim); }
+#toggles button.on { color: var(--gold); }
+
+@media (orientation: landscape) and (min-width: 700px) {
+  #table { display: grid; grid-template-columns: minmax(0, 1fr) 300px; grid-template-rows: auto auto 1fr; gap: 10px 16px; }
+  #board-wrap { grid-column: 1; grid-row: 1 / span 3; align-items: flex-start; }
+  #top { grid-column: 2; grid-row: 1; }
+  #bottom { grid-column: 2; grid-row: 2; }
+  #side { grid-column: 2; grid-row: 3; }
+  .player { flex-wrap: wrap; }
+}
+@media (max-width: 560px) {
+  #cards { grid-template-columns: repeat(3, 1fr); }
+}
+
+#modal { position: fixed; inset: 0; background: rgba(5,12,10,.65); display: grid; place-items: center; padding: 20px; z-index: 10; }
+#modal > div { background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 22px; max-width: 380px; width: 100%; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+#modal-text { white-space: pre-line; text-align: center; font-size: 1.08rem; line-height: 1.6; margin-bottom: 16px; overflow-wrap: anywhere; }
+#modal-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+#modal-buttons button { flex: 1; }
+#toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translate(-50%, 20px); background: #f2ead8; color: #221503; padding: 10px 18px; border-radius: 999px; font-weight: 600; opacity: 0; pointer-events: none; transition: .2s; z-index: 20; max-width: 90vw; text-align: center; }
+#toast.show { opacity: 1; transform: translate(-50%, 0); }
