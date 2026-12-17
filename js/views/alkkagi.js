@@ -105,9 +105,12 @@ export const alkkagiView = {
     else api.refresh();
   },
 
+  busy: '굴러가는 중…',
+  animates: (move) => move.type === 'shot',
+
   /** 이전 배치에서 shot 을 다시 굴려 보여준다 */
-  animate(before, shot, ui, { redraw, sound, done }) {
-    const sim = createSim(before, shot);
+  animate(prev, shot, ui, { redraw, sound, done }) {
+    const sim = createSim(prev.pieces, shot);
     const anim = { balls: sim.balls, falls: [] };
     ui.anim = anim;
     let start = null, stepped = 0, seen = 0, moving = true;

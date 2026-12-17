@@ -5,6 +5,7 @@ import * as chess from '../js/rules/chess.js';
 import * as janggi from '../js/rules/janggi.js';
 import * as baduk from '../js/rules/baduk.js';
 import * as alkkagi from '../js/rules/alkkagi.js';
+import * as orbit from '../js/rules/orbit.js';
 
 // ---------- 오목 ----------
 const G = (black, white = [], rule = 'renju') => {
@@ -178,4 +179,55 @@ test('알까기: 충돌, 낙하, 같은 입력이면 같은 결과', () => {
   assert.equal(a.turn, 1);
   assert.equal(alkkagi.apply(s, { ...shot, vy: -9000 }, 0), null);
   assert.equal(alkkagi.apply(s, { ...shot, i: 7 }, 0), null);
+});
+
+// ---------- 궤도 사목 ----------
+const O = (black, white = [], turn = 0) => {
+  const s = orbit.create();
+  for (const i of black) s.board[i] = 'b';
+  for (const i of white) s.board[i] = 'w';
+  s.turn = turn;
+  return s;
+};
+test('궤도: 바깥 12칸·안쪽 4칸이 반시계로 한 칸', () => {
+  const at = (i) => orbit.rotate(O([i]).board).indexOf('b');
+  assert.equal(at(0), 4);
+  assert.equal(at(12), 13);
+  assert.equal(at(3), 2);
+  assert.equal(at(5), 9);
+  assert.equal(at(6), 5);
+  let b = O([0, 5]).board;
+  for (let i = 0; i < 12; i++) b = orbit.rotate(b);
+  assert.deepEqual(b, O([0, 5]).board);
+});
+test('궤도: 상대 구슬 옮기기는 옆 빈칸만, 옮긴 자리에 놓을 수 있다', () => {
+  const s = O([], [5]);
+  assert.equal(orbit.apply(s, { type: 'turn', from: 5, to: 10, place: 0 }, 0), null);
+  assert.equal(orbit.apply(s, { type: 'turn', from: 0, to: 1, place: 2 }, 0), null);
+  assert.equal(orbit.apply(s, { type: 'turn', place: 5 }, 0), null);
+  const t = orbit.apply(s, { type: 'turn', from: 5, to: 6, place: 5 }, 0);
+  assert.equal(t.board[9], 'b');
+  assert.equal(t.board[5], 'w');
+  assert.equal(t.turn, 1);
+});
+test('궤도: 돌린 뒤에 4줄을 판정, 상대 줄이 되면 상대 승', () => {
+  // 돌리면 맨 윗줄(0~3)이 되는 자리 = 1, 2, 3, 7
+  const win = orbit.apply(O([1, 2, 3]), { type: 'turn', place: 7 }, 0);
+  assert.equal(win.over.winner, 0);
+  const gift = orbit.apply(O([], [1, 2, 3, 7], 0), { type: 'turn', place: 10 }, 0);
+  assert.equal(gift.over.winner, 1);
+  const both = orbit.apply(O([1, 2, 3], [8, 12, 13, 14]), { type: 'turn', place: 7 }, 0);
+  assert.equal(both.over.winner, null);
+});
+test('궤도: 판이 차면 최대 5번 더 돌린다', () => {
+  // 어느 쪽도 줄이 안 생기는 무작위 배치를 만들어 마지막 수를 둔다
+  let found = false;
+  for (let seed = 1; seed < 4000 && !found; seed++) {
+    let x = seed;
+    const order = [...Array(16).keys()].sort(() => ((x = (x * 48271) % 2147483647) % 3) - 1);
+    const s = O(order.slice(0, 7), order.slice(7, 15));
+    const r = orbit.apply(s, { type: 'turn', place: order[15] }, 0);
+    if (r.over.reason.includes('5번')) { assert.equal(r.spins, 6); assert.equal(r.over.winner, null); found = true; }
+  }
+  assert.ok(found);
 });

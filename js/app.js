@@ -6,11 +6,12 @@ import { gomokuView, badukView } from './views/stones.js';
 import { chessView, loadPieces, piece as chessPiece } from './views/chess.js';
 import { janggiView } from './views/janggi.js';
 import { alkkagiView } from './views/alkkagi.js';
+import { orbitView } from './views/orbit.js';
 import { hostRoom, joinRoom, makeCode, cleanCode } from './net.js';
 import { play, toggleSound, sound } from './sound.js';
 
-const VIEWS = { gomoku: gomokuView, chess: chessView, janggi: janggiView, baduk: badukView, alkkagi: alkkagiView };
-const BLURB = { gomoku: '다섯 알 먼저 잇기', chess: '체크메이트를 노려라', janggi: '초한의 대결', baduk: '집을 많이 지으면 승리', alkkagi: '튕겨서 떨어뜨리기' };
+const VIEWS = { gomoku: gomokuView, chess: chessView, janggi: janggiView, baduk: badukView, alkkagi: alkkagiView, orbit: orbitView };
+const BLURB = { gomoku: '다섯 알 먼저 잇기', chess: '체크메이트를 노려라', janggi: '초한의 대결', baduk: '집을 많이 지으면 승리', alkkagi: '튕겨서 떨어뜨리기', orbit: '오비토 방식 · 빙글 4목' };
 const ASK = { undo: '한 수 무르기', draw: '무승부', judge: '점수 판정으로 끝내기', rematch: '새 판', swap: '자리 바꿔 새 판' };
 
 const $ = (id) => document.getElementById(id);
@@ -80,7 +81,7 @@ function start(mode, game, opts, hostSide = 0) {
 }
 
 function resetUi() {
-  Object.assign(ui, { sel: null, drag: null, anim: null, turned: false });
+  Object.assign(ui, { sel: null, drag: null, pend: null, anim: null, turned: false });
   waiting = false;
 }
 
@@ -110,7 +111,8 @@ function setState(next, before, move, side) {
   S.ply += 1;
   ui.sel = null;
   ui.drag = null;
-  const anim = move?.type === 'shot' ? { before: before.pieces, shot: move } : null;
+  ui.pend = null;
+  const anim = move && VIEWS[S.game].animates?.(move) ? { before, move } : null;
   if (S.mode === 'host') sync(anim);
   save();
   present(before, anim);
@@ -124,7 +126,7 @@ function present(before, anim) {
     if (s.over && !before?.over) announce();
   };
   if (anim) {
-    VIEWS[S.game].animate(anim.before, anim.shot, ui, { redraw, sound: play, done: after });
+    VIEWS[S.game].animate(anim.before, anim.move, ui, { redraw, sound: play, done: after, result: s });
     render();
     return;
   }
@@ -261,6 +263,7 @@ async function onGuestMessage(msg) {
     if (same) return render(); // 거절된 수나 재접속: 화면만 다시
     ui.sel = null;
     ui.drag = null;
+    ui.pend = null;
     if (fresh || (before?.over && !msg.state.over)) { resetUi(); closeModal?.(null); }
     showScreen('game');
     present(before, msg.anim && before && !document.hidden ? msg.anim : null);
@@ -344,7 +347,7 @@ function showScreen(name) {
   $('home').hidden = name !== 'home';
   $('game').hidden = name !== 'game';
   $('back').hidden = name === 'home';
-  if (name === 'home') { $('title').textContent = '보드게임 다섯판'; renderHome(); }
+  if (name === 'home') { $('title').textContent = '보드게임 여섯판'; renderHome(); }
 }
 
 function showGame() {
@@ -413,6 +416,11 @@ function icon(g, id) {
     for (let k = 0; k < 8; k++) g.lineTo(60 + 46 * Math.cos(Math.PI / 8 + (k * Math.PI) / 4), 60 + 46 * Math.sin(Math.PI / 8 + (k * Math.PI) / 4));
     g.fill();
     g.fillStyle = '#b3261e'; g.font = '900 52px "Noto Serif CJK KR",serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('漢', 60, 63);
+  } else if (id === 'orbit') {
+    g.fillStyle = '#1d2450'; g.fillRect(0, 0, 120, 120);
+    g.strokeStyle = '#e6b566'; g.lineWidth = 5; g.strokeRect(22, 22, 76, 76);
+    g.strokeStyle = '#6fd3c7'; g.strokeRect(47, 47, 26, 26);
+    stone(22, 47, 12, true); stone(47, 98, 12, true); stone(73, 22, 12); stone(73, 73, 12);
   } else { g.fillStyle = '#dfae62'; g.fillRect(0, 0, 120, 120); stone(34, 88, 17, true); stone(78, 44, 17); g.strokeStyle = '#c8412b'; g.lineWidth = 6; g.beginPath(); g.moveTo(47, 75); g.lineTo(64, 58); g.moveTo(64, 58); g.lineTo(50, 61); g.moveTo(64, 58); g.lineTo(61, 72); g.stroke(); g.lineWidth = 3; g.beginPath(); g.moveTo(94, 30); g.lineTo(108, 16); g.moveTo(99, 40); g.lineTo(114, 32); g.moveTo(84, 24); g.lineTo(90, 8); g.stroke(); }
 }
 
@@ -442,6 +450,7 @@ function playerInfo(side) {
     if (s.phase === 'score' || s.over) { const r = badukRules.score(s); return `집 ${r.terr[side]} + 사석 ${r.caps[side]}${side === 1 ? ` + 덤 ${s.komi}` : ''} = ${r.total[side]}`; }
     return `따낸 돌 ${s.caps[side]}${side === 1 ? ` · 덤 ${s.komi}` : ''}`;
   }
+  if (s.game === 'orbit') return `남은 구슬 ${8 - s.board.filter((c) => c === (side === 0 ? 'b' : 'w')).length}`;
   if (s.game === 'alkkagi') {
     const balls = ui.anim ? ui.anim.balls : s.pieces;
     return `남은 알 ${balls.filter((p) => p.side === side && p.alive).length}`;
@@ -465,7 +474,7 @@ function renderPlayer(node, side) {
 
 function statusText() {
   const s = S.state;
-  if (ui.anim) return '굴러가는 중…';
+  if (ui.anim) return VIEWS[S.game].busy;
   if (s.over) return `${s.over.winner == null ? '무승부' : `${sideName(s.over.winner)} 승리`} · ${s.over.reason}`;
   if (online() && !net?.connected) return S.mode === 'host' ? '상대를 기다리는 중' : '다시 연결하는 중';
   if (s.phase === 'setup') return `${sideName(s.turn)}의 상차림을 골라 주세요`;
@@ -476,6 +485,7 @@ function statusText() {
   if (S.game === 'janggi' && !s.last && s.passes) return `${whose} · 상대가 한 수 쉬었어요`;
   if (S.game === 'baduk' && s.passes) return `${whose} · 상대가 패스했어요`;
   if (S.game === 'alkkagi' && (!online() || s.turn === mySide())) return `${whose} · 알을 당겼다가 놓으세요`;
+  if (VIEWS[S.game].hint && mayAct()) return `${whose} · ${VIEWS[S.game].hint(s, ui)}`;
   return whose;
 }
 
@@ -485,6 +495,7 @@ function controls() {
   const can = mayAct();
   const meGone = online() && !net?.connected;
 
+  for (const item of VIEWS[S.game].controls?.(s, ui, api, can) || []) btn(...item);
   if (ui.sel != null && VIEWS[S.game].grid && can) btn('여기에 두기', () => submit({ type: 'place', i: ui.sel }), true, 'primary');
   if (s.phase === 'setup') {
     for (const name of janggiRules.ARRANGE) btn(name, () => submit({ type: 'setup', name }), can, 'primary');
