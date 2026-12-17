@@ -560,7 +560,9 @@ function resize() {
   const wrap = $('board-wrap');
   const wide = matchMedia('(orientation: landscape) and (min-width: 700px)').matches;
   const maxW = wrap.clientWidth || window.innerWidth;
-  const maxH = Math.max(280, window.innerHeight - (wide ? 90 : 260 + ($('room').hidden ? 0 : 50)));
+  // 가로 화면은 판 위에 실제로 남은 높이에 맞춘다
+  const top = wrap.getBoundingClientRect().top + window.scrollY;
+  const maxH = Math.max(280, window.innerHeight - (wide ? top + 12 : 260 + ($('room').hidden ? 0 : 50)));
   const scale = Math.min(maxW / w, maxH / h);
   const cssW = Math.floor(w * scale), cssH = Math.floor(h * scale);
   const dpr = Math.min(3, window.devicePixelRatio || 1);
