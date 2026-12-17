@@ -1,5 +1,6 @@
 import * as janggi from '../rules/janggi.js';
-import { wood, line, dot, ring } from './draw.js';
+import { wood, line, dot, ring, glow, cached, grain } from './draw.js';
+import { ease, fxAt, burst } from '../fx.js';
 
 const HANJA = {
   K: '楚', A: '士', R: '車', C: '包', N: '馬', E: '象', P: '卒',
@@ -9,65 +10,126 @@ const RADIUS = { K: 48, R: 43, C: 43, N: 41, E: 41, A: 33, P: 33 };
 
 const pos = (i, flip) => { const j = flip ? 89 - i : i; return [50 + (j % 9) * 100, 50 + Math.floor(j / 9) * 100]; };
 
-function piece(g, p, x, y, turned) {
+const FONT = '"Noto Serif CJK KR","Noto Serif KR","Apple SD Gothic Neo","Batang",serif';
+
+function octagon(g, r, dy = 0) {
+  g.beginPath();
+  for (let k = 0; k < 8; k++) {
+    const a = Math.PI / 8 + (k * Math.PI) / 4;
+    g[k ? 'lineTo' : 'moveTo'](r * Math.cos(a), r * Math.sin(a) + dy);
+  }
+  g.closePath();
+}
+
+/** 두께가 있는 나무 말 */
+function paintPiece(g, p, turned) {
   const r = RADIUS[p.toUpperCase()];
   const red = p === p.toLowerCase();
+  const thick = r * 0.15;
   g.save();
-  g.translate(x, y);
-  if (turned) g.rotate(Math.PI);
-  const path = (rr) => {
-    g.beginPath();
-    for (let k = 0; k < 8; k++) {
-      const a = Math.PI / 8 + (k * Math.PI) / 4;
-      g[k ? 'lineTo' : 'moveTo'](rr * Math.cos(a), rr * Math.sin(a));
-    }
-    g.closePath();
-  };
-  g.shadowColor = 'rgba(40,20,0,.5)';
-  g.shadowBlur = 9;
-  g.shadowOffsetY = turned ? -5 : 5;
-  path(r);
-  const grad = g.createLinearGradient(0, -r, 0, r);
-  grad.addColorStop(0, '#fff3d6');
-  grad.addColorStop(1, '#ecd2a0');
-  g.fillStyle = grad;
+  g.shadowColor = 'rgba(40,18,0,.55)';
+  g.shadowBlur = 12;
+  g.shadowOffsetX = 3;
+  g.shadowOffsetY = 9;
+  octagon(g, r, thick);
+  g.fillStyle = '#8a5a26';
   g.fill();
-  g.shadowColor = 'transparent';
-  const ink = red ? '#b3261e' : '#14603f';
-  g.strokeStyle = ink;
-  g.lineWidth = 2.5;
-  path(r * 0.84);
+  g.restore();
+  // 옆면
+  const side = g.createLinearGradient(-r, 0, r, 0);
+  side.addColorStop(0, '#c08c4c');
+  side.addColorStop(0.5, '#a57235');
+  side.addColorStop(1, '#7d5020');
+  g.fillStyle = side;
+  for (let dy = thick; dy > 0; dy -= 1) { octagon(g, r, dy); g.fill(); }
+  // 윗면
+  const face = g.createLinearGradient(-r * 0.6, -r, r * 0.6, r);
+  face.addColorStop(0, '#fff6dc');
+  face.addColorStop(0.55, '#f4dfaf');
+  face.addColorStop(1, '#e2c085');
+  octagon(g, r);
+  g.fillStyle = face;
+  g.fill();
+  g.save();
+  g.clip();
+  g.translate(-r, -r);
+  grain(g, r * 2, r * 2, p.charCodeAt(0), { dark: '160,105,45', light: '255,250,225', strength: 0.75 });
+  g.restore();
+  g.strokeStyle = 'rgba(255,252,235,.9)';
+  g.lineWidth = 2;
+  octagon(g, r - 1.5);
   g.stroke();
-  g.fillStyle = ink;
-  g.font = `900 ${Math.round(r * 1.05)}px "Noto Serif CJK KR","Noto Serif KR","Apple SD Gothic Neo","Batang",serif`;
+  const ink = red ? '#b3261e' : '#11573a';
+  g.strokeStyle = ink;
+  g.lineWidth = 2.6;
+  octagon(g, r * 0.83);
+  g.stroke();
+  // 새겨 넣은 글자
+  g.save();
+  if (turned) g.rotate(Math.PI);
+  g.font = `900 ${Math.round(r * 1.05)}px ${FONT}`;
   g.textAlign = 'center';
   g.textBaseline = 'middle';
+  g.fillStyle = 'rgba(255,253,240,.95)';
+  g.fillText(HANJA[p], 1.2, r * 0.05 + 1.8);
+  g.fillStyle = ink;
   g.fillText(HANJA[p], 0, r * 0.05);
   g.restore();
+}
+
+export function piece(g, p, x, y, turned, scale = 1, alpha = 1) {
+  if (alpha <= 0) return;
+  const sprite = cached(`janggi:${p}:${turned ? 1 : 0}`, 260, 260, (c) => {
+    c.scale(2, 2);
+    c.translate(65, 62);
+    paintPiece(c, p, turned);
+  });
+  const size = 130 * scale;
+  g.globalAlpha = alpha;
+  g.drawImage(sprite, x - size / 2, y - size * (62 / 130), size, size);
+  g.globalAlpha = 1;
 }
 
 export const janggiView = {
   dims: () => [900, 1000],
   draw(g, s, ui) {
     wood(g, 900, 1000);
-    for (let y = 0; y < 10; y++) line(g, 50, 50 + y * 100, 850, 50 + y * 100);
-    for (let x = 0; x < 9; x++) line(g, 50 + x * 100, 50, 50 + x * 100, 950);
+    for (let y = 0; y < 10; y++) line(g, 50, 50 + y * 100, 850, 50 + y * 100, y % 9 ? 2 : 3.6);
+    for (let x = 0; x < 9; x++) line(g, 50 + x * 100, 50, 50 + x * 100, 950, x % 8 ? 2 : 3.6);
     for (const t of [50, 750]) { line(g, 350, t, 550, t + 200); line(g, 550, t, 350, t + 200); }
 
-    if (s.last) for (const i of s.last) { const [x, y] = pos(i, ui.flip); dot(g, x, y, 49, 'rgba(255,230,70,.55)'); }
-    if (s.check) { const [x, y] = pos(s.board.indexOf(s.turn === 0 ? 'K' : 'k'), ui.flip); dot(g, x, y, 56, 'rgba(220,40,30,.55)'); }
-    if (ui.sel != null) { const [x, y] = pos(ui.sel, ui.flip); dot(g, x, y, 52, 'rgba(40,150,100,.6)'); }
+    const fx = ui.fx;
+    if (s.last) {
+      const [from, to] = s.last;
+      const [fx1, fy1] = pos(from, ui.flip);
+      glow(g, fx1, fy1, 40, '255,224,60', 0.85);
+      ring(g, fx1, fy1, 22, 'rgba(255,244,170,.95)', 4);
+      glow(g, ...pos(to, ui.flip), 66, '255,224,60', 0.95);
+    }
+    if (s.check) glow(g, ...pos(s.board.indexOf(s.turn === 0 ? 'K' : 'k'), ui.flip), 76, '232,40,30', 0.9);
+    if (ui.sel != null) glow(g, ...pos(ui.sel, ui.flip), 70, '40,180,110', 0.95);
+    const turned = (p) => ui.facing && janggi.sideOf(p) !== (ui.flip ? 1 : 0);
+    const moving = new Set(fx?.moves.map((m) => m.to));
     for (let i = 0; i < 90; i++) {
       const p = s.board[i];
-      if (p === '.') continue;
-      const [x, y] = pos(i, ui.flip);
-      piece(g, p, x, y, ui.facing && janggi.sideOf(p) !== (ui.flip ? 1 : 0));
+      if (p === '.' || moving.has(i)) continue;
+      piece(g, p, ...pos(i, ui.flip), turned(p), i === ui.sel ? 1.06 : 1);
+    }
+    if (fx) {
+      const slide = ease(fxAt(fx, 0, 280)), gone = fxAt(fx, 220, 440);
+      for (const { i, piece: p } of fx.removed) piece(g, p, ...pos(i, ui.flip), turned(p), 1 - gone * 0.45, 1 - gone);
+      for (const m of fx.moves) {
+        const [x1, y1] = pos(m.from, ui.flip), [x2, y2] = pos(m.to, ui.flip);
+        const lift = Math.sin(Math.PI * slide) * 18;
+        piece(g, m.piece, x1 + (x2 - x1) * slide, y1 + (y2 - y1) * slide - lift * 0.7, turned(m.piece), 1 + lift / 100);
+      }
+      for (const { i } of fx.removed) burst(g, ...pos(i, ui.flip), fxAt(fx, 240, 600), 66);
     }
     if (ui.sel != null) {
       for (const to of janggi.legalMoves(s, ui.sel)) {
         const [x, y] = pos(to, ui.flip);
-        if (s.board[to] === '.') dot(g, x, y, 14, 'rgba(15,95,60,.75)');
-        else ring(g, x, y, 49, '#c62828', 6);
+        if (s.board[to] === '.') { dot(g, x, y, 15, 'rgba(15,95,60,.75)'); ring(g, x, y, 15, 'rgba(235,255,240,.6)', 3); }
+        else ring(g, x, y, 52, '#c62828', 6);
       }
     }
   },

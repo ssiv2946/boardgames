@@ -1,5 +1,5 @@
 import { RINGS, before, rotate, adjacent } from '../rules/orbit.js';
-import { stone, dot, ring } from './draw.js';
+import { stone, dot, ring, glow, winLine } from './draw.js';
 
 const CELL = 220, ORIGIN = 170, R = 78, BUTTON = 68;
 const center = (i) => [ORIGIN + (i % 4) * CELL, ORIGIN + (i >> 2) * CELL];
@@ -60,13 +60,25 @@ function background(g) {
   g.globalAlpha = 1;
   for (let i = 0; i < 16; i++) {
     const [x, y] = center(i);
-    dot(g, x, y, R + 6, '#0d1129');
-    ring(g, x, y, R + 6, 'rgba(255,255,255,.12)', 3);
+    // 오목하게 파인 구슬 자리
+    const pit = g.createLinearGradient(0, y - R, 0, y + R);
+    pit.addColorStop(0, '#05071a');
+    pit.addColorStop(1, '#1a2148');
+    dot(g, x, y, R + 7, pit);
+    g.lineWidth = 3;
+    g.strokeStyle = 'rgba(0,0,0,.5)';
+    g.beginPath(); g.arc(x, y, R + 7, Math.PI, Math.PI * 2); g.stroke();
+    g.strokeStyle = 'rgba(190,205,255,.3)';
+    g.beginPath(); g.arc(x, y, R + 7, 0, Math.PI); g.stroke();
   }
 }
 
 function button(g, active, angle = 0) {
-  dot(g, 500, 500, BUTTON, active ? '#e4572e' : '#313a63');
+  if (active) glow(g, 500, 500, BUTTON * 1.75, '255,110,60', 0.6);
+  const cap = g.createLinearGradient(0, 500 - BUTTON, 0, 500 + BUTTON);
+  cap.addColorStop(0, active ? '#ff7d52' : '#3f4a7c');
+  cap.addColorStop(1, active ? '#c23d18' : '#262e53');
+  dot(g, 500, 500, BUTTON, cap);
   ring(g, 500, 500, BUTTON, active ? '#ffd9c9' : 'rgba(255,255,255,.2)', 5);
   g.save();
   g.translate(500, 500);
@@ -83,7 +95,7 @@ function button(g, active, angle = 0) {
   g.restore();
 }
 
-const marble = (g, x, y, c, scale = 1) => stone(g, x, y, R * scale, c === 'b');
+const marble = (g, x, y, c, scale = 1) => stone(g, x, y, R * scale, c === 'b', 1, 1);
 const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 
 function drawAnim(g, a) {
@@ -120,7 +132,12 @@ export const orbitView = {
       marble(g, x, y, c);
     });
     const mark = (i, color, width = 8) => { const [x, y] = center(i); ring(g, x, y, R + 12, color, width); };
-    if (s.over) for (const line of s.lines) for (const i of line) mark(i, '#ffd54a', 12);
+    if (s.over) {
+      for (const cells of s.lines) {
+        for (const i of cells) mark(i, '#ffd54a', 10);
+        winLine(g, ...center(cells[0]), ...center(cells[3]), 30);
+      }
+    }
     if (p?.place != null) mark(p.place, '#e4572e', 10);
     if (p?.to != null) mark(p.to, '#6fd3c7', 10);
     if (p && ui.sel != null) {
@@ -181,7 +198,7 @@ export const orbitView = {
     board = before(prev, move);
     steps.push({ ms: 260, board: board.slice(), pop: move.place, sound: 'place' });
     for (let k = 0; k < result.spins; k++) {
-      steps.push({ ms: 480, board: board.slice(), moving: NEXT, spinning: true, sound: 'hit' });
+      steps.push({ ms: 480, board: board.slice(), moving: NEXT, spinning: true, sound: 'spin' });
       board = rotate(board);
     }
     const run = { board: [], t: 0 };

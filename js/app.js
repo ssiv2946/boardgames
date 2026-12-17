@@ -3,12 +3,15 @@ import { clone, finish } from './rules/common.js';
 import * as janggiRules from './rules/janggi.js';
 import * as badukRules from './rules/baduk.js';
 import { gomokuView, badukView } from './views/stones.js';
-import { chessView, loadPieces, piece as chessPiece } from './views/chess.js';
-import { janggiView } from './views/janggi.js';
+import { chessView, loadPieces, piece as chessPiece, board as chessBoard } from './views/chess.js';
+import { janggiView, piece as janggiPiece } from './views/janggi.js';
 import { alkkagiView } from './views/alkkagi.js';
 import { orbitView } from './views/orbit.js';
 import { hostRoom, joinRoom, makeCode, cleanCode } from './net.js';
 import { play, toggleSound, sound } from './sound.js';
+import { makeFx } from './fx.js';
+import { confetti, stopConfetti } from './confetti.js';
+import { stone as drawStone, wood } from './views/draw.js';
 
 const VIEWS = { gomoku: gomokuView, chess: chessView, janggi: janggiView, baduk: badukView, alkkagi: alkkagiView, orbit: orbitView };
 const BLURB = { gomoku: '다섯 알 먼저 잇기', chess: '체크메이트를 노려라', janggi: '초한의 대결', baduk: '집을 많이 지으면 승리', alkkagi: '튕겨서 떨어뜨리기', orbit: '오비토 방식 · 빙글 4목' };
@@ -32,7 +35,7 @@ sessionStorage.setItem('bg-id', clientId);
 /** 지금 하고 있는 판 */
 let S = null; // { mode: 'local'|'host'|'guest', game, opts, state, history, hostSide, ply, seq }
 let net = null, room = null; // room = { code, status }
-const ui = { sel: null, drag: null, anim: null, flip: false, turned: false, facing: false, confirm: matchMedia('(pointer: coarse)').matches };
+const ui = { sel: null, drag: null, anim: null, fx: null, flip: false, turned: false, facing: false, confirm: matchMedia('(pointer: coarse)').matches };
 let picked = 'gomoku', waiting = false;
 
 /* ───────────── 공통 도우미 ───────────── */
@@ -81,7 +84,8 @@ function start(mode, game, opts, hostSide = 0) {
 }
 
 function resetUi() {
-  Object.assign(ui, { sel: null, drag: null, pend: null, anim: null, turned: false });
+  Object.assign(ui, { sel: null, drag: null, pend: null, anim: null, fx: null, turned: false });
+  stopConfetti();
   waiting = false;
 }
 
@@ -112,6 +116,7 @@ function setState(next, before, move, side) {
   ui.sel = null;
   ui.drag = null;
   ui.pend = null;
+  ui.fx = null;
   const anim = move && VIEWS[S.game].animates?.(move) ? { before, move } : null;
   if (S.mode === 'host') sync(anim);
   save();
@@ -121,9 +126,14 @@ function setState(next, before, move, side) {
 function present(before, anim) {
   const s = S.state;
   const after = () => {
-    if (s.over && !before?.over) play('end');
+    const ended = s.over && !before?.over;
+    if (ended) {
+      play('end', 1, 0.25);
+      const { winner } = s.over;
+      if (winner != null && (!online() || winner === mySide())) confetti();
+    }
     render();
-    if (s.over && !before?.over) announce();
+    if (ended) announce();
   };
   if (anim) {
     VIEWS[S.game].animate(anim.before, anim.move, ui, { redraw, sound: play, done: after, result: s });
@@ -131,11 +141,28 @@ function present(before, anim) {
     return;
   }
   ui.anim = null;
+  ui.fx = makeFx(before, s);
   if (before && before.game === s.game && before.board && String(before.board) !== String(s.board)) {
     const count = (b) => [...b].filter((c) => c !== '.').length;
-    play(s.check ? 'check' : count(s.board) < count(before.board) ? 'capture' : 'place');
+    const wooden = s.game === 'chess' || s.game === 'janggi';
+    const taken = count(s.board) < count(before.board);
+    // 말이 도착하는 순간에 맞춰 소리를 낸다
+    const delay = ui.fx ? (wooden ? 0.23 : 0.13) : 0;
+    play(taken ? 'capture' : wooden ? 'move' : 'place', 1, delay);
+    if (s.check) play('check', 1, delay + 0.12);
   }
   after();
+  if (ui.fx) runFx(ui.fx);
+}
+
+function runFx(fx) {
+  const frame = () => {
+    if (ui.fx !== fx) return;
+    if (performance.now() - fx.start >= fx.ms) ui.fx = null;
+    redraw();
+    if (ui.fx) requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
 }
 
 function announce() {
@@ -146,7 +173,7 @@ function announce() {
     if (!S || S.state !== s) return;
     const again = await modal(`${who}\n${reason}`, [['판 보기', false], ['새 판', true, 'primary']]);
     if (again && S && S.state === s) request('rematch');
-  }, 500);
+  }, 900);
 }
 
 function submit(move) {
@@ -357,7 +384,7 @@ function showGame() {
 
 function renderHome() {
   $('cards').replaceChildren(...Object.values(RULES).map(({ meta }) => {
-    const c = el('canvas', { width: 120, height: 120, 'aria-hidden': 'true' });
+    const c = el('canvas', { width: 240, height: 240, 'aria-hidden': 'true' });
     icon(c.getContext('2d'), meta.id);
     return el('button', { class: `card${picked === meta.id ? ' on' : ''}`, 'aria-pressed': String(picked === meta.id), onclick: () => { picked = meta.id; renderHome(); } },
       c, el('b', {}, meta.name), el('span', {}, BLURB[meta.id]));
@@ -404,24 +431,22 @@ function renderHome() {
 }
 
 function icon(g, id) {
-  const stone = (x, y, r, black) => { g.fillStyle = black ? '#18181c' : '#f4f1e8'; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.lineWidth = 2; g.strokeStyle = black ? '#55555e' : '#b7b0a0'; g.stroke(); };
-  const grid = () => { g.fillStyle = '#dfae62'; g.fillRect(0, 0, 120, 120); g.strokeStyle = '#4a2c10'; g.lineWidth = 2; for (let v = 20; v <= 100; v += 20) { g.beginPath(); g.moveTo(v, 0); g.lineTo(v, 120); g.moveTo(0, v); g.lineTo(120, v); g.stroke(); } };
+  g.scale(2, 2);
+  const stone = (x, y, r, black) => drawStone(g, x, y, r + 1, black, 1, x + y);
+  const plank = () => { g.save(); g.scale(0.12, 0.12); wood(g, 1000, 1000); g.restore(); };
+  const grid = () => { plank(); g.strokeStyle = '#4a2c10'; g.lineWidth = 2; for (let v = 20; v <= 100; v += 20) { g.beginPath(); g.moveTo(v, 0); g.lineTo(v, 120); g.moveTo(0, v); g.lineTo(120, v); g.stroke(); } };
   if (id === 'gomoku') { grid(); for (let i = 0; i < 5; i++) stone(20 + i * 20, 100 - i * 20, 9.5, true); stone(40, 40, 9.5); stone(60, 80, 9.5); }
   else if (id === 'baduk') { grid(); for (const [x, y] of [[40, 40], [60, 60], [40, 80]]) stone(x, y, 9.5, true); for (const [x, y] of [[80, 40], [80, 60], [60, 40], [80, 80]]) stone(x, y, 9.5); }
-  else if (id === 'chess') { for (let i = 0; i < 16; i++) { g.fillStyle = (i + (i >> 2)) % 2 ? '#a9784f' : '#efd9b4'; g.fillRect((i % 4) * 30, (i >> 2) * 30, 30, 30); } loadPieces(() => chessPiece(g, 'n', 14, 14, 92)); }
+  else if (id === 'chess') { g.drawImage(chessBoard(), 0, 0, 800, 800, 0, 0, 120, 120); loadPieces(() => chessPiece(g, 'n', 14, 14, 92)); }
   else if (id === 'janggi') {
     grid();
-    g.fillStyle = '#fbeccb';
-    g.beginPath();
-    for (let k = 0; k < 8; k++) g.lineTo(60 + 46 * Math.cos(Math.PI / 8 + (k * Math.PI) / 4), 60 + 46 * Math.sin(Math.PI / 8 + (k * Math.PI) / 4));
-    g.fill();
-    g.fillStyle = '#b3261e'; g.font = '900 52px "Noto Serif CJK KR",serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('漢', 60, 63);
+    janggiPiece(g, 'k', 60, 57, false, 1.08);
   } else if (id === 'orbit') {
     g.fillStyle = '#1d2450'; g.fillRect(0, 0, 120, 120);
     g.strokeStyle = '#e6b566'; g.lineWidth = 5; g.strokeRect(22, 22, 76, 76);
     g.strokeStyle = '#6fd3c7'; g.strokeRect(47, 47, 26, 26);
     stone(22, 47, 12, true); stone(47, 98, 12, true); stone(73, 22, 12); stone(73, 73, 12);
-  } else { g.fillStyle = '#dfae62'; g.fillRect(0, 0, 120, 120); stone(34, 88, 17, true); stone(78, 44, 17); g.strokeStyle = '#c8412b'; g.lineWidth = 6; g.beginPath(); g.moveTo(47, 75); g.lineTo(64, 58); g.moveTo(64, 58); g.lineTo(50, 61); g.moveTo(64, 58); g.lineTo(61, 72); g.stroke(); g.lineWidth = 3; g.beginPath(); g.moveTo(94, 30); g.lineTo(108, 16); g.moveTo(99, 40); g.lineTo(114, 32); g.moveTo(84, 24); g.lineTo(90, 8); g.stroke(); }
+  } else { plank(); stone(34, 88, 17, true); stone(78, 44, 17); g.strokeStyle = '#c8412b'; g.lineWidth = 6; g.beginPath(); g.moveTo(47, 75); g.lineTo(64, 58); g.moveTo(64, 58); g.lineTo(50, 61); g.moveTo(64, 58); g.lineTo(61, 72); g.stroke(); g.lineWidth = 3; g.beginPath(); g.moveTo(94, 30); g.lineTo(108, 16); g.moveTo(99, 40); g.lineTo(114, 32); g.moveTo(84, 24); g.lineTo(90, 8); g.stroke(); }
 }
 
 function renderRoom() {
@@ -437,14 +462,7 @@ function renderRoom() {
 
 function playerInfo(side) {
   const s = S.state;
-  if (s.game === 'chess') {
-    const start = { p: 8, n: 2, b: 2, r: 2, q: 1 }, glyph = { p: '♟', n: '♞', b: '♝', r: '♜', q: '♛' };
-    const got = Object.entries(start).map(([t, n]) => {
-      const left = s.board.filter((c) => c === (side === 0 ? t : t.toUpperCase())).length;
-      return glyph[t].repeat(Math.max(0, n - left));
-    }).join('');
-    return got ? `잡은 말 ${got.replace(/./g, '$&\uFE0E')}` : '';
-  }
+  if (s.game === 'chess') return captured(s.board, side);
   if (s.game === 'janggi') return `${janggiRules.score(s.board)[side]}점`;
   if (s.game === 'baduk') {
     if (s.phase === 'score' || s.over) { const r = badukRules.score(s); return `집 ${r.terr[side]} + 사석 ${r.caps[side]}${side === 1 ? ` + 덤 ${s.komi}` : ''} = ${r.total[side]}`; }
@@ -458,6 +476,21 @@ function playerInfo(side) {
   return '';
 }
 
+/** 잡은 말을 작은 그림으로, 앞선 점수는 +n 으로 */
+function captured(board, side) {
+  const full = { q: 1, r: 2, b: 2, n: 2, p: 8 }, worth = { q: 9, r: 5, b: 3, n: 3, p: 1 };
+  const theirs = (t) => (side === 0 ? t : t.toUpperCase());
+  const taken = Object.entries(full).flatMap(([t, n]) => Array(Math.max(0, n - board.filter((c) => c === theirs(t)).length)).fill(theirs(t)));
+  const material = (mine) => board.reduce((sum, c) => sum + ((c === c.toUpperCase()) === mine ? worth[c.toLowerCase()] || 0 : 0), 0);
+  const lead = material(side === 0) - material(side !== 0);
+  const pics = taken.map((p, i) => {
+    const c = el('canvas', { width: 44, height: 44, class: `taken${i && taken[i - 1] === p ? ' same' : ''}`, 'aria-hidden': 'true' });
+    loadPieces(() => chessPiece(c.getContext('2d'), p, 0, 0, 44));
+    return c;
+  });
+  return lead > 0 ? [...pics, el('span', { class: 'lead' }, `+${lead}`)] : pics;
+}
+
 function renderPlayer(node, side) {
   const s = S.state;
   const turn = !s.over && s.turn === side && !(s.phase === 'score');
@@ -467,7 +500,7 @@ function renderPlayer(node, side) {
   node.replaceChildren(
     el('i', { class: `chip ${S.game} s${side}` }),
     el('b', {}, name),
-    el('span', { class: 'info' }, playerInfo(side)),
+    el('span', { class: 'info' }, ...[playerInfo(side)].flat()),
     el('em', {}, s.over ? (s.over.winner === side && !ui.anim ? '승리' : '') : turn ? '차례' : s.phase === 'score' && s.accept[side] ? '계가 동의' : ''),
   );
 }
@@ -622,7 +655,9 @@ canvas.addEventListener('pointermove', (e) => { if (S && pressed && e.isPrimary)
 canvas.addEventListener('pointerup', (e) => {
   if (!S || !pressed || !e.isPrimary) return;
   pressed = false;
+  const had = ui.sel;
   VIEWS[S.game].up(point(e), api);
+  if (ui.sel != null && ui.sel !== had) play('select');
 });
 canvas.addEventListener('pointercancel', () => { pressed = false; ui.drag = null; redraw(); });
 

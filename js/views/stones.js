@@ -1,7 +1,8 @@
 // 오목·바둑 공용 화면
 import * as gomoku from '../rules/gomoku.js';
 import * as baduk from '../rules/baduk.js';
-import { stone, wood, line, dot, ring } from './draw.js';
+import { stone, wood, line, dot, ring, glow, winLine } from './draw.js';
+import { fxAt, burst } from '../fx.js';
 
 function makeView(kind) {
   const size = (s) => (kind === 'gomoku' ? gomoku.SIZE : s.n);
@@ -23,27 +24,53 @@ function makeView(kind) {
       wood(g, 1000, 1000);
       for (let i = 0; i < n; i++) {
         const a = cell / 2, b = 1000 - cell / 2, c = a + i * cell;
-        const w = i === 0 || i === n - 1 ? 3 : 1.6;
+        const w = i === 0 || i === n - 1 ? 3.2 : 1.6;
         line(g, a, c, b, c, w);
         line(g, c, a, c, b, w);
       }
       const stars = kind === 'gomoku' ? [[3, 3], [11, 3], [7, 7], [3, 11], [11, 11]].map(([x, y]) => y * 15 + x) : baduk.starPoints(n);
-      for (const p of stars) dot(g, px(p), py(p), cell * 0.1, '#3a2108');
+      for (const p of stars) dot(g, px(p), py(p), cell * 0.11, '#301b06');
 
+      const fx = ui.fx;
       const dead = new Set(s.dead || []);
+      const radius = cell * 0.47;
       for (let p = 0; p < n * n; p++) {
         if (s.board[p] === '.') continue;
-        stone(g, px(p), py(p), cell * 0.47, s.board[p] === 'b', dead.has(p) ? 0.35 : 1);
+        if (fx?.placed === p) {
+          // 위에서 떨어져 ‘탁’ 앉는 연출
+          const t = fxAt(fx, 0, 150);
+          stone(g, px(p), py(p) - (1 - t * t) * cell * 0.3, radius * (1 + (1 - t * t) * 0.28), s.board[p] === 'b', 0.35 + 0.65 * t, p * 7);
+          const r = fxAt(fx, 140, 440);
+          if (r > 0 && r < 1) ring(g, px(p), py(p), cell * (0.48 + r * 0.45), `rgba(255,246,214,${0.75 * (1 - r)})`, cell * 0.07 * (1 - r));
+          continue;
+        }
+        stone(g, px(p), py(p), radius, s.board[p] === 'b', dead.has(p) ? 0.35 : 1, p * 7);
       }
-      if (s.last != null && s.board[s.last] !== '.') dot(g, px(s.last), py(s.last), cell * 0.12, '#e4572e');
+      if (fx) {
+        const t = fxAt(fx, 140, 500);
+        for (const { i, piece } of fx.removed) {
+          if (s.board[i] !== '.') continue;
+          stone(g, px(i), py(i) - t * cell * 0.35, radius * (1 - t * 0.45), piece === 'b', 1 - t, i * 7);
+          burst(g, px(i), py(i), t, cell * 0.6);
+        }
+      }
+      if (s.last != null && s.board[s.last] !== '.') {
+        const x = px(s.last), y = py(s.last);
+        dot(g, x, y, cell * 0.13, '#ff6a3d');
+        ring(g, x, y, cell * 0.13, s.board[s.last] === 'b' ? 'rgba(255,255,255,.85)' : 'rgba(90,30,10,.7)', cell * 0.035);
+      }
 
       if (kind === 'gomoku') {
-        if (s.line) for (const p of s.line) ring(g, px(p), py(p), cell * 0.36, '#e4572e', cell * 0.08);
+        if (s.line) {
+          const sorted = [...s.line].sort((a, b) => a - b), first = sorted[0], end = sorted[sorted.length - 1];
+          winLine(g, px(first), py(first), px(end), py(end), cell * 0.17, fx?.win ? fxAt(fx, 180, 700) : 1);
+        }
         if (!s.over && s.rule !== 'free' && ui.canAct) {
           for (let p = 0; p < n * n; p++) {
             if (s.board[p] !== '.' || !gomoku.forbidden(s, p)) continue;
             const r = cell * 0.16, x = px(p), y = py(p);
-            g.strokeStyle = '#c62828';
+            g.strokeStyle = 'rgba(190,30,30,.85)';
+            g.lineCap = 'round';
             g.lineWidth = cell * 0.08;
             g.beginPath();
             g.moveTo(x - r, y - r); g.lineTo(x + r, y + r);
@@ -57,14 +84,20 @@ function makeView(kind) {
           const { owner } = baduk.score(s);
           for (let p = 0; p < n * n; p++) {
             if (owner[p] == null) continue;
-            const q = cell * 0.26;
+            const q = cell * 0.28;
             g.fillStyle = owner[p] === 0 ? '#17171a' : '#fbfaf6';
-            g.fillRect(px(p) - q / 2, py(p) - q / 2, q, q);
+            g.strokeStyle = owner[p] === 0 ? 'rgba(255,255,255,.5)' : 'rgba(60,30,5,.6)';
+            g.lineWidth = cell * 0.035;
+            g.beginPath();
+            g.roundRect(px(p) - q / 2, py(p) - q / 2, q, q, q * 0.22);
+            g.fill();
+            g.stroke();
           }
         }
       }
       if (ui.sel != null && s.board[ui.sel] === '.' && ui.canAct) {
-        stone(g, px(ui.sel), py(ui.sel), cell * 0.47, s.turn === 0, 0.55);
+        glow(g, px(ui.sel), py(ui.sel), cell * 0.95, '255,120,60', 0.5);
+        stone(g, px(ui.sel), py(ui.sel), radius, s.turn === 0, 0.6, ui.sel * 7);
         ring(g, px(ui.sel), py(ui.sel), cell * 0.55, '#e4572e', cell * 0.08);
       }
     },
