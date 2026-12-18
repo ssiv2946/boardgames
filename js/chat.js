@@ -16,6 +16,8 @@ export function cleanText(text) {
 export function createChat(deps) {
   const $ = (id) => document.getElementById(id);
   const state = { log: [], unread: 0, open: false, enabled: false };
+  // 가로로 넓은 화면에서는 오른쪽에 항상 떠 있고, 좁은 화면에서는 버튼으로 여닫는다
+  const dock = matchMedia('(orientation: landscape) and (min-width: 700px)');
   const lastSeen = new Map(); // 보낸 사람별 마지막 시각 (방장이 도배를 막는 데 쓴다)
 
   const fmt = (ts) => new Date(ts).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -26,7 +28,7 @@ export function createChat(deps) {
     li.className = mine ? 'mine' : '';
     const who = document.createElement('span');
     who.className = 'who';
-    who.textContent = mine ? `${m.name} (나)` : m.name;
+    who.textContent = `${m.name}${m.tag ? ` · ${m.tag}` : ''}${mine ? ' (나)' : ''}`;
     const time = document.createElement('time');
     time.textContent = fmt(m.ts);
     const body = document.createElement('p');
@@ -55,39 +57,48 @@ export function createChat(deps) {
     b.textContent = state.unread > 9 ? '9+' : String(state.unread);
   }
 
-  function setOpen(open) {
-    state.open = open && state.enabled;
-    $('chat').hidden = !state.open;
-    $('chatbtn').classList.toggle('on', state.open);
-    if (state.open) {
+  /** 보여 줄지 정하고 화면에 반영한다 */
+  function layout() {
+    const docked = dock.matches;
+    const shown = state.enabled && (docked || state.open);
+    $('chat').hidden = !shown;
+    $('chat').classList.toggle('docked', docked);
+    $('chatbtn').hidden = !state.enabled || docked;
+    $('chatbtn').classList.toggle('on', state.open && !docked);
+    if (shown) {
       state.unread = 0;
       badge();
       paint();
-      if (!matchMedia('(pointer: coarse)').matches) $('chatinput').focus();
     }
+  }
+
+  function setOpen(open) {
+    state.open = open && state.enabled;
+    layout();
+    if (state.open && !dock.matches && !matchMedia('(pointer: coarse)').matches) $('chatinput').focus();
   }
 
   const api = {
     get log() { return state.log; },
-    get open() { return state.open; },
+    get open() { return state.open || (state.enabled && dock.matches); },
     /** 온라인 방에서만 버튼을 보여 준다 */
     enable(on) {
       state.enabled = !!on;
-      $('chatbtn').hidden = !on;
-      if (!on) setOpen(false);
+      if (!on) state.open = false;
+      layout();
     },
     reset() { state.log = []; state.unread = 0; lastSeen.clear(); badge(); setOpen(false); },
     /** 방장이 보내 준 지난 대화 */
     setLog(log) {
       state.log = Array.isArray(log) ? log.slice(-MAX_LOG).filter((m) => m && typeof m.text === 'string') : [];
-      if (state.open) paint();
+      if (api.open) paint();
     },
     /** 새 메시지 하나 */
     add(m) {
       if (!m || typeof m.text !== 'string') return;
       state.log.push(m);
       if (state.log.length > MAX_LOG) state.log.shift();
-      if (state.open) return paint();
+      if (api.open) return paint();
       if (m.cid !== deps.myId()) {
         state.unread++;
         badge();
@@ -95,17 +106,18 @@ export function createChat(deps) {
       }
     },
     /** 방장이 받은 글을 검사해서 기록할 메시지로 만든다. 거절이면 null */
-    accept(cid, name, text, now = Date.now()) {
+    accept(cid, name, text, tag = '', now = Date.now()) {
       const t = cleanText(text);
       if (!t) return null;
       if (now - (lastSeen.get(cid) ?? 0) < 350) return null;
       lastSeen.set(cid, now);
-      return { cid, name, text: t, ts: now };
+      return { cid, name, tag, text: t, ts: now };
     },
     toggle() { setOpen(!state.open); },
     close() { setOpen(false); },
   };
 
+  dock.addEventListener('change', layout);
   $('chatbtn').addEventListener('click', () => api.toggle());
   $('chatclose').addEventListener('click', () => setOpen(false));
   $('chatform').addEventListener('submit', (e) => {
@@ -115,7 +127,7 @@ export function createChat(deps) {
     $('chatinput').value = '';
     deps.send(t);
   });
-  $('chat').addEventListener('keydown', (e) => { if (e.key === 'Escape') { setOpen(false); $('chatbtn').focus(); } });
+  $('chat').addEventListener('keydown', (e) => { if (e.key === 'Escape' && !dock.matches) { setOpen(false); $('chatbtn').focus(); } });
   const quick = $('chatquick');
   for (const q of QUICK) {
     const b = document.createElement('button');

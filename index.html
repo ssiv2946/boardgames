@@ -20,6 +20,7 @@
   <main id="home" hidden>
     <div id="cards"></div>
     <div id="options"></div>
+    <label id="nickhome"><span>닉네임</span><input id="nick-home" maxlength="8" autocomplete="off" placeholder="온라인에서 이름 대신 보여요 (선택)"></label>
     <div id="actions"></div>
     <div id="joinbox">
       <form id="join">
@@ -38,18 +39,6 @@
       <button id="chatbtn" aria-label="채팅" hidden>💬<i id="chatbadge" hidden></i></button>
       <button id="share">링크 보내기</button>
     </div>
-    <aside id="chat" role="dialog" aria-label="채팅" hidden>
-      <header>
-        <b>채팅</b>
-        <button id="chatclose" aria-label="채팅 닫기">✕</button>
-      </header>
-      <ul id="chatlog" aria-live="polite"></ul>
-      <div id="chatquick"></div>
-      <form id="chatform">
-        <input id="chatinput" maxlength="200" autocomplete="off" placeholder="메시지 입력" aria-label="메시지">
-        <button type="submit" class="primary">보내기</button>
-      </form>
-    </aside>
     <div id="table">
       <div id="top" class="player"></div>
       <div id="board-wrap"><canvas id="board"></canvas></div>
@@ -59,6 +48,19 @@
         <div id="controls"></div>
         <div id="toggles"></div>
       </div>
+  <aside id="chat" role="dialog" aria-label="채팅" hidden>
+        <header>
+          <b>채팅</b>
+          <button id="chatclose" aria-label="채팅 닫기">✕</button>
+        </header>
+        <label id="nickrow"><span>닉네임</span><input id="nick" maxlength="8" autocomplete="off" placeholder="없으면 자리 이름" aria-label="닉네임"></label>
+        <ul id="chatlog" aria-live="polite"></ul>
+        <div id="chatquick"></div>
+        <form id="chatform">
+          <input id="chatinput" maxlength="200" autocomplete="off" placeholder="메시지 입력" aria-label="메시지">
+          <button type="submit" class="primary">보내기</button>
+        </form>
+      </aside>
     </div>
   </main>
 

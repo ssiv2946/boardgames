@@ -294,7 +294,7 @@ function sync(anim) {
   if (S?.mode !== 'host') return;
   const here = hereAll();
   for (const id of net?.ids() || []) {
-    net.sendTo(id, { t: 'sync', game: S.game, opts: S.opts, hostSide: S.hostSide, ply: S.ply, state: S.state, anim: anim || null, seat: S.seats?.[id] ?? null, here });
+    net.sendTo(id, { t: 'sync', game: S.game, opts: S.opts, hostSide: S.hostSide, ply: S.ply, state: S.state, anim: anim || null, seat: S.seats?.[id] ?? null, here, nicks: Array.from({ length: nSeats() }, (_, k) => nickAt(k)) });
   }
 }
 
@@ -303,6 +303,37 @@ function save() {
   try {
     sessionStorage.setItem('bg-host', JSON.stringify({ code: room.code, chat: chat.log.slice(-100), S: { ...S, asking: null, history: S.history.slice(-100) } }));
   } catch { /* 저장 공간 부족 */ }
+}
+
+/* ───────────── 닉네임 ───────────── */
+const cleanNick = (v) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, 8) || null;
+let myNick = null;
+try { myNick = cleanNick(localStorage.getItem('bg-nick')); } catch { /* 저장 불가 */ }
+
+/** 그 자리에 앉은 사람의 닉네임 (온라인에서만, 없으면 null) */
+function nickAt(seat) {
+  if (!online()) return null;
+  if (S.mode === 'guest') return S.nicks?.[seat] ?? null;
+  if (seat === S.hostSide) return myNick;
+  const id = Object.keys(S.seats || {}).find((k) => S.seats[k] === seat);
+  return (id && S.nicks?.[id]) || null;
+}
+/** 닉네임이 있으면 "닉네임(자리)", 없으면 자리 이름 */
+const whoAt = (seat) => { const n = nickAt(seat); return n ? `${n}(${sideName(seat)})` : sideName(seat); };
+
+function setNick(v) {
+  const next = cleanNick(v);
+  for (const id of ['nick', 'nick-home']) if ($(id).value !== (next ?? '')) $(id).value = next ?? '';
+  if (next === myNick) return;
+  myNick = next;
+  try { next ? localStorage.setItem('bg-nick', next) : localStorage.removeItem('bg-nick'); } catch { /* 무시 */ }
+  if (!online()) return;
+  if (S.mode === 'host') { sync(); render(); save(); } else net?.send({ t: 'nick', nick: myNick });
+}
+for (const id of ['nick', 'nick-home']) {
+  $(id).value = myNick ?? '';
+  $(id).addEventListener('change', (e) => setNick(e.target.value));
+  $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
 }
 
 /* ───────────── 채팅 ───────────── */
@@ -319,7 +350,8 @@ const chat = createChat({
 /** 방장: 받은 글을 검사해 기록하고 모두에게 보낸다 */
 function hostChat(cid, seat, text) {
   if (!S || seat == null) return;
-  const m = chat.accept(cid, sideName(seat), text);
+  const n = nickAt(seat);
+  const m = chat.accept(cid, n || sideName(seat), text, n ? sideName(seat) : '');
   if (!m) return;
   chat.add(m);
   net?.broadcast({ t: 'chat', m });
@@ -337,6 +369,7 @@ async function onHostMessage(msg, id) {
   if (seat == null) return;
   const reply = (text) => net?.sendTo(id, { t: 'toast', text });
   if (msg.t === 'chat') return hostChat(id, seat, msg.text);
+  if (msg.t === 'nick') { (S.nicks ||= {})[id] = cleanNick(msg.nick); sync(); render(); save(); return; }
   if (msg.t === 'move') {
     const mine = msg.move?.type === 'resign' || (S.state.game === 'baduk' && S.state.phase === 'score') || S.state.turn === seat;
     if (!mine || msg.ply !== S.ply || !msg.move || !commit(msg.move, seat)) sync();
@@ -361,7 +394,7 @@ async function onGuestMessage(msg) {
     const before = S?.game === msg.game ? S.state : null;
     const fresh = !S || S.game !== msg.game || msg.ply === 0 || S.ply > msg.ply;
     const same = S && S.ply === msg.ply && S.game === msg.game;
-    S = { mode: 'guest', game: msg.game, opts: msg.opts, hostSide: msg.hostSide, ply: msg.ply, state: msg.state, history: [], seat: msg.seat, here: msg.here };
+    S = { mode: 'guest', game: msg.game, opts: msg.opts, hostSide: msg.hostSide, ply: msg.ply, state: msg.state, history: [], seat: msg.seat, here: msg.here, nicks: Array.isArray(msg.nicks) ? msg.nicks.map(cleanNick) : [] };
     waiting = false;
     if (same) return render(); // 거절된 수나 재접속: 화면만 다시
     ui.sel = null;
@@ -426,7 +459,7 @@ function join(code) {
   room = { code, status: '방에 연결하는 중…' };
   history.replaceState(null, '', `?room=${code}`);
   net = joinRoom(code, clientId, {
-    joined: () => { setStatus('상대와 연결됨'); render(); },
+    joined: () => { setStatus('상대와 연결됨'); if (myNick) net.send({ t: 'nick', nick: myNick }); render(); },
     left: () => { waiting = false; setStatus('연결이 끊겼어요 — 다시 연결하는 중…'); render(); },
     message: onGuestMessage,
     error: setStatus,
@@ -627,7 +660,8 @@ function renderPlayer(node, side) {
   node.className = `player${turn ? ' turn' : ''}`;
   node.dataset.side = side;
   const color = s.cols?.[side];
-  const name = `${sideName(side)}${online() ? (side === mySide() ? ' (나)' : ' (상대)') : ''}`;
+  const nick = nickAt(side);
+  const name = `${sideName(side)}${nick ? ` · ${nick}` : ''}${online() ? (side === mySide() ? ' (나)' : nick ? '' : ' (상대)') : ''}`;
   node.replaceChildren(
     el('i', { class: `chip ${S.game} s${side}${color ? ` c-${color === 'b' ? 'black' : color === 'w' ? 'white' : color === 'r' ? 'red' : color === 'u' ? 'blue' : color}` : ''}` }),
     el('b', {}, name),
@@ -644,7 +678,7 @@ function statusText() {
   if (online() && !hereAll()) return S.mode === 'host' ? `참가자를 기다리는 중 (${1 + net.ids().length}/${nSeats()})` : '다른 참가자를 기다리는 중';
   if (s.phase === 'setup') return `${sideName(s.turn)}의 상차림을 골라 주세요`;
   if (s.phase === 'score') return '계가: 죽은 돌을 눌러 표시한 뒤 둘 다 동의하세요';
-  const whose = online() ? (s.turn === mySide() ? '내 차례' : nSeats() > 2 ? `${sideName(s.turn)} 차례` : '상대 차례') : `${sideName(s.turn)} 차례`;
+  const whose = online() ? (s.turn === mySide() ? '내 차례' : nSeats() > 2 ? `${whoAt(s.turn)} 차례` : nickAt(s.turn) ? `${nickAt(s.turn)} 차례` : '상대 차례') : `${sideName(s.turn)} 차례`;
   if (s.bikjang) return `${whose} · 빅장! 풀거나 받아야 해요`;
   if (s.check) return `${whose} · ${S.game === 'janggi' ? '장군!' : '체크!'}`;
   if (S.game === 'janggi' && !s.last && s.passes) return `${whose} · 상대가 한 수 쉬었어요`;
