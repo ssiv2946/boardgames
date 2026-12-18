@@ -7,7 +7,9 @@ const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** 직전 판(before)과 지금 판(s)의 차이로 연출할 거리를 만든다. 없으면 null */
 export function makeFx(before, s) {
-  if (!before || before.game !== s.game || !before.board || reduced() || document.hidden) return null;
+  if (!before || before.game !== s.game || reduced() || document.hidden) return null;
+  if (s.game === 'quoridor') return quoridorFx(before, s);
+  if (!before.board) return null;
   const a = before.board, b = s.board;
   if (String(a) === String(b)) return null;
   const fx = { start: performance.now(), ms: 520, moves: [], removed: [], placed: null, win: !!(s.line && !before.line) };
@@ -36,6 +38,22 @@ export function makeFx(before, s) {
     if (fx.placed == null && !(before.phase === 'score' && fx.removed.length)) return null;
     if (fx.win) fx.ms = 800;
   } else return null;
+  return fx;
+}
+
+/** 쿼리도: 말이 미끄러지거나 벽이 내려앉는다. 무르기처럼 앞으로 둔 수가 아닌 변화는 건너뛴다 */
+function quoridorFx(before, s) {
+  const l = s.last;
+  if (!l) return null;
+  const fx = { start: performance.now(), ms: 560, moves: [], removed: [], wall: null };
+  if (l.type === 'move') {
+    if (before.pawns[l.seat] !== l.from || s.pawns[l.seat] !== l.to) return null;
+    fx.moves.push({ seat: l.seat, from: l.from, to: l.to });
+  } else {
+    const count = (x) => x.hw.reduce((a, b) => a + b, 0) + x.vw.reduce((a, b) => a + b, 0);
+    if (count(s) !== count(before) + 1) return null;
+    fx.wall = { ix: l.ix, iy: l.iy, dir: l.dir };
+  }
   return fx;
 }
 

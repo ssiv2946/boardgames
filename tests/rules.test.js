@@ -6,6 +6,9 @@ import * as janggi from '../js/rules/janggi.js';
 import * as baduk from '../js/rules/baduk.js';
 import * as alkkagi from '../js/rules/alkkagi.js';
 import * as orbit from '../js/rules/orbit.js';
+import * as quoridor from '../js/rules/quoridor.js';
+import * as gomokuN from '../js/rules/gomokuN.js';
+import * as alkkagiN from '../js/rules/alkkagiN.js';
 
 // ---------- 오목 ----------
 const G = (black, white = [], rule = 'renju') => {
@@ -230,4 +233,138 @@ test('궤도: 판이 차면 최대 5번 더 돌린다', () => {
     if (r.over.reason.includes('5번')) { assert.equal(r.spins, 6); assert.equal(r.over.winner, null); found = true; }
   }
   assert.ok(found);
+});
+
+// ---------- 쿼리도 ----------
+test('쿼리도: 처음 움직일 수 있는 칸과 벽 개수', () => {
+  const s = quoridor.create({ players: '2' });
+  assert.deepEqual(quoridor.legalMoves(s, 0).sort((a, b) => a - b), [67, 75, 77]);
+  assert.deepEqual(s.walls, [10, 10]);
+  assert.deepEqual(quoridor.create({ players: '4' }).walls, [5, 5, 5, 5]);
+  assert.equal(quoridor.create({ players: '4' }).pawns.length, 4);
+});
+test('쿼리도: 벽은 겹치거나 십자로 놓을 수 없고, 길을 완전히 막으면 안 된다', () => {
+  let s = quoridor.create({ players: '2' });
+  s = quoridor.apply(s, { type: 'wall', ix: 4, iy: 4, dir: 'h' }, 0);
+  assert.ok(s);
+  assert.equal(quoridor.wallError(s, 4, 4, 'v'), '벽이 십자로 겹쳐요');
+  assert.equal(quoridor.wallError(s, 5, 4, 'h'), '벽이 겹쳐요');
+  assert.equal(quoridor.wallError(s, 4, 4, 'h'), '이미 벽이 있어요');
+  assert.equal(quoridor.wallError(s, 0, 4, 'h'), '판 밖이에요');
+  assert.equal(s.walls[0], 9);
+  assert.equal(s.turn, 1);
+  // 흰 말(4,0) 주변에 방을 만들면 마지막 벽이 길을 끊는다
+  const room = quoridor.create({ players: '2' });
+  room.hw[quoridor.slot(4, 1)] = 1; // 아래쪽 (열 3,4)
+  room.vw[quoridor.slot(3, 1)] = 1; // 왼쪽 (행 0,1)
+  assert.equal(quoridor.wallError(room, 7, 4, 'h'), null);
+  assert.match(quoridor.wallError(room, 5, 1, 'v') || '', /막을 수는 없어요/);
+});
+test('쿼리도: 마주 선 말은 뛰어넘고, 막히면 비스듬히 간다', () => {
+  const s = quoridor.create({ players: '2' });
+  s.pawns = [4 * 9 + 4, 3 * 9 + 4]; // 흑(4,4) 바로 위에 백(4,3)
+  assert.ok(quoridor.legalMoves(s, 0).includes(2 * 9 + 4), '뛰어넘기');
+  s.hw[quoridor.slot(4, 3)] = 1; // 백 뒤(4,2)-(4,3) 사이를 벽으로 막음
+  const moves = quoridor.legalMoves(s, 0);
+  assert.ok(!moves.includes(2 * 9 + 4));
+  assert.ok(moves.includes(3 * 9 + 3) || moves.includes(3 * 9 + 5), '비스듬히');
+});
+test('쿼리도: 반대편에 닿으면 승리, 4명은 자기 변 기준', () => {
+  let s = quoridor.create({ players: '2' });
+  s.pawns = [1 * 9 + 4, 8 * 9 + 8];
+  s = quoridor.apply(s, { type: 'move', to: 4 }, 0);
+  assert.equal(s.over.winner, 0);
+  const f = quoridor.create({ players: '4' });
+  assert.equal(quoridor.reached(8 * 9 + 8, 1, 4), true); // 왼쪽 사람은 오른쪽 변
+  assert.equal(quoridor.reached(8 * 9 + 8, 3, 4), false);
+  assert.equal(quoridor.apply(f, { type: 'move', to: 0 }, 1), null, '내 차례가 아님');
+});
+
+// ---------- 다인 오목 ----------
+test('다인 오목: 순서대로 돌고 5목이면 이긴다', () => {
+  let s = gomokuN.create({ mode: '4' });
+  assert.equal(s.players, 4);
+  const seq = [];
+  for (let k = 0; k < 5; k++) for (let seat = 0; seat < 4; seat++) seq.push([seat, seat * 19 * 2 + k]);
+  for (const [seat, i] of seq) {
+    assert.equal(s.turn, seat);
+    s = gomokuN.apply(s, { type: 'place', i }, seat);
+    assert.ok(s);
+    if (s.over) break;
+  }
+  assert.equal(s.over.winner, 0);
+  assert.equal(s.over.reason, '5목');
+  assert.equal(gomokuN.apply(s, { type: 'place', i: 300 }, 1), null);
+});
+test('다인 오목: 팀전은 같은 팀의 돌이 같은 색이고 팀원이 이어도 이긴다', () => {
+  let s = gomokuN.create({ mode: 'team', win: '4' });
+  assert.deepEqual(s.cols, ['b', 'w', 'b', 'w']);
+  // 흑 1(0번)과 흑 2(2번)이 번갈아 한 줄
+  const mine = [0, 1, 2, 3];
+  let n = 0;
+  for (let k = 0; k < 4; k++) {
+    s = gomokuN.apply(s, { type: 'place', i: mine[k] }, s.turn);
+    if (s.over) break;
+    s = gomokuN.apply(s, { type: 'place', i: 19 * 5 + n++ }, s.turn);
+    if (s.over) break;
+  }
+  // 흑 1·흑 2는 번갈아 두어서 매 두 수마다 돌이 쌓인다
+  assert.ok(s.over);
+  assert.deepEqual(s.over.winners, [0, 2]);
+  assert.equal(s.over.label, '흑 팀');
+});
+test('다인 오목: 3명이면 세 자리만 돈다', () => {
+  let s = gomokuN.create({ mode: '3' });
+  for (let k = 0; k < 3; k++) s = gomokuN.apply(s, { type: 'place', i: k * 40 }, s.turn);
+  assert.equal(s.turn, 0);
+  assert.equal(s.players, 3);
+});
+
+// ---------- 다인 알까기 ----------
+test('다인 알까기: 자리마다 한 변에 알이 놓이고 겹치지 않는다', () => {
+  for (const mode of ['3', '4', 'team']) {
+    const s = alkkagiN.create({ mode, count: '7' });
+    const n = mode === '3' ? 3 : 4;
+    assert.equal(s.pieces.length, n * 7);
+    for (let i = 0; i < s.pieces.length; i++) for (let j = i + 1; j < s.pieces.length; j++) {
+      const a = s.pieces[i], b = s.pieces[j];
+      assert.ok(Math.hypot(a.x - b.x, a.y - b.y) > 62, `${mode}: ${i}와 ${j}가 겹침`);
+    }
+  }
+});
+test('다인 알까기: 같은 샷은 어디서나 같은 결과, 순서는 시계 방향', () => {
+  const s = alkkagiN.create({ mode: '4', count: '5' });
+  const i = s.pieces.findIndex((p) => p.side === 0 && p.x === 500);
+  const shot = { type: 'shot', i, vx: 0, vy: -1800 };
+  const a = alkkagiN.apply(s, shot, 0), b = alkkagiN.apply(JSON.parse(JSON.stringify(s)), shot, 0);
+  assert.deepEqual(a, b);
+  assert.equal(a.turn, 1);
+  assert.equal(alkkagiN.apply(s, shot, 1), null);
+  assert.equal(alkkagiN.apply(s, { ...shot, i: s.pieces.findIndex((p) => p.side === 1) }, 0), null);
+});
+test('다인 알까기: 왕이 떨어지면 그 사람은 탈락하고 차례에서 빠진다', () => {
+  const s = alkkagiN.create({ mode: '4', count: '3', king: '1' });
+  assert.equal(s.pieces.filter((p) => p.king).length, 4);
+  // 흑의 왕 알을 판 밖으로 쏜다
+  const king = s.pieces.findIndex((p) => p.side === 0 && p.king);
+  const t = alkkagiN.apply(s, { type: 'shot', i: king, vx: 1600, vy: 1200 }, 0);
+  assert.ok(t.pieces.filter((p) => p.side === 0).every((p) => !p.alive), '흑 알이 모두 사라짐');
+  assert.equal(t.over, null);
+  let u = t;
+  for (const seat of [1, 2, 3, 1]) {
+    assert.equal(u.turn, seat);
+    const pi = u.pieces.findIndex((p) => p.side === seat && p.alive && !p.king);
+    // 아주 약하게 굴려서 아무것도 떨어지지 않게
+    u = alkkagiN.apply(u, { type: 'shot', i: pi, vx: 0, vy: 0.0001 + 5 }, seat);
+    assert.ok(u);
+  }
+});
+test('다인 알까기: 팀전은 한 팀의 알이 모두 없어지면 끝난다', () => {
+  const s = alkkagiN.create({ mode: 'team', count: '3' });
+  for (const p of s.pieces) if (p.side % 2 === 1) p.alive = false;
+  s.pieces[0].alive = true;
+  const t = alkkagiN.apply(s, { type: 'shot', i: s.pieces.findIndex((p) => p.side === 0), vx: 0, vy: 5 }, 0);
+  assert.ok(t.over);
+  assert.deepEqual(t.over.winners, [0, 2]);
+  assert.equal(t.over.label, '흑 팀');
 });

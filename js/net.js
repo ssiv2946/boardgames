@@ -37,29 +37,33 @@ function wrap(conn, onData, onGone) {
 }
 
 /**
- * 방 만들기.
- * on: ready(), taken(), joined(), left(), message(msg), error(text)
+ * 방 만들기. 참가자는 최대 3명까지 연결된다.
+ * on: ready(), taken(), hello(id)->받을지 여부, joined(id), left(id), message(msg, id), error(text)
  */
 export function hostRoom(code, on) {
-  let peer = null, guest = null, guestId = null, closed = false, tries = 0;
+  let peer = null, closed = false, tries = 0;
+  const links = new Map(); // 참가자 id → 연결
   const open = () => {
     peer = newPeer(PREFIX + code);
     peer.on('open', () => { tries = 0; on.ready(); });
     peer.on('connection', (conn) => {
-      let link = null;
+      let link = null, id = null;
       link = wrap(conn, (msg) => {
         if (msg.t === 'hello') {
-          if (guest && guest !== link && guest.alive && guestId !== msg.id) {
+          const hid = String(msg.id || '').slice(0, 20);
+          if (!hid || (id && id !== hid)) return;
+          if ((!links.has(hid) && links.size >= 3) || on.hello(hid) === false) {
             link.send({ t: 'full' });
             setTimeout(() => link.close(), 500);
             return;
           }
-          if (guest !== link) guest?.close();
-          guest = link;
-          guestId = msg.id;
-          on.joined();
-        } else if (guest === link) on.message(msg);
-      }, () => { if (guest === link) { guest = null; on.left(); } });
+          const old = links.get(hid);
+          if (old && old !== link) old.close();
+          id = hid;
+          links.set(id, link);
+          on.joined(id);
+        } else if (id && links.get(id) === link) on.message(msg, id);
+      }, () => { if (id && links.get(id) === link) { links.delete(id); on.left(id); } });
     });
     peer.on('disconnected', () => { if (!closed && !peer.destroyed) setTimeout(() => !closed && !peer.destroyed && peer.reconnect(), 1500); });
     peer.on('error', (e) => {
@@ -77,9 +81,12 @@ export function hostRoom(code, on) {
   };
   open();
   return {
-    send(msg) { guest?.send(msg); },
-    get connected() { return !!guest; },
-    close() { closed = true; guest?.send({ t: 'bye' }); setTimeout(() => peer?.destroy(), 200); },
+    sendTo(id, msg) { links.get(id)?.send(msg); },
+    broadcast(msg) { for (const link of links.values()) link.send(msg); },
+    kick(id) { const link = links.get(id); if (!link) return; link.send({ t: 'full' }); links.delete(id); setTimeout(() => link.close(), 500); },
+    ids() { return [...links.keys()]; },
+    get connected() { return links.size > 0; },
+    close() { closed = true; for (const link of links.values()) link.send({ t: 'bye' }); setTimeout(() => peer?.destroy(), 200); },
   };
 }
 

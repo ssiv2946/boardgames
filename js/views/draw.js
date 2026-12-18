@@ -82,20 +82,27 @@ export function bevel(g, w, h, t) {
   side('rgba(60,30,5,.3)', [[w, 0], [w, h], [w - t, h - t], [w - t, t]]);
 }
 
-function paintStone(c, r, black, variant) {
+// 돌 색: true=흑, false=백, 그 밖에는 이름
+const TINTS = {
+  red: { base: '#8c1610', stops: [[0, '#ffa08f'], [0.38, '#d9382c'], [0.8, '#8c1610'], [1, '#3f0604']], rim: 'rgba(255,190,160,.45)' },
+  blue: { base: '#17327f', stops: [[0, '#a6c6ff'], [0.38, '#3b6bdc'], [0.8, '#17327f'], [1, '#081539']], rim: 'rgba(170,200,255,.45)' },
+};
+
+function paintStone(c, r, kind, variant) {
+  const black = kind === 'k', tint = TINTS[kind];
   const circle = (x, y, rr) => { c.beginPath(); c.arc(x, y, rr, 0, Math.PI * 2); };
   c.save();
   c.shadowColor = 'rgba(30,14,0,.5)';
   c.shadowBlur = r * 0.34;
   c.shadowOffsetX = r * 0.09;
   c.shadowOffsetY = r * 0.2;
-  c.fillStyle = black ? '#111114' : '#e9e4d8';
+  c.fillStyle = tint ? tint.base : black ? '#111114' : '#e9e4d8';
   circle(0, 0, r);
   c.fill();
   c.restore();
 
   const body = c.createRadialGradient(-r * 0.3, -r * 0.38, r * 0.05, 0, 0, r * 1.02);
-  const stops = black
+  const stops = tint ? tint.stops : black
     ? [[0, '#5d5e66'], [0.38, '#292a2f'], [0.8, '#101013'], [1, '#040405']]
     : [[0, '#ffffff'], [0.5, '#f6f3ea'], [0.85, '#e0dacb'], [1, '#bbb3a1']];
   for (const [at, color] of stops) body.addColorStop(at, color);
@@ -106,7 +113,7 @@ function paintStone(c, r, black, variant) {
   c.save();
   circle(0, 0, r * 0.98);
   c.clip();
-  if (!black) {
+  if (kind === 'w') {
     // 조개껍데기 결
     const rand = rng(variant * 31 + 5);
     const angle = -0.5 + rand() * 1.4;
@@ -125,7 +132,7 @@ function paintStone(c, r, black, variant) {
   // 바닥에서 되비치는 빛
   const rim = c.createRadialGradient(-r * 0.22, -r * 0.3, r * 0.75, -r * 0.1, -r * 0.14, r * 1.18);
   rim.addColorStop(0, 'rgba(255,255,255,0)');
-  rim.addColorStop(1, black ? 'rgba(140,150,190,.34)' : 'rgba(255,222,165,.5)');
+  rim.addColorStop(1, tint ? tint.rim : black ? 'rgba(140,150,190,.34)' : 'rgba(255,222,165,.5)');
   c.fillStyle = rim;
   circle(0, 0, r);
   c.fill();
@@ -148,13 +155,14 @@ function paintStone(c, r, black, variant) {
 export function stone(g, x, y, r, black, alpha = 1, variant = 0) {
   if (r <= 0 || alpha <= 0) return;
   const base = Math.max(24, Math.round(Math.min(r, 90) / 4) * 4);
-  const v = black ? 0 : variant % 4;
+  const kind = black === true ? 'k' : black === false ? 'w' : black;
+  const v = kind === 'w' ? variant % 4 : 0;
   const half = base * 1.7;
   const k = 2;
-  const sprite = cached(`stone:${base}:${black}:${v}`, half * 2 * k, half * 2 * k, (c) => {
+  const sprite = cached(`stone:${base}:${kind}:${v}`, half * 2 * k, half * 2 * k, (c) => {
     c.scale(k, k);
     c.translate(half, half);
-    paintStone(c, base, black, v);
+    paintStone(c, base, kind, v);
   });
   const size = half * 2 * (r / base);
   const before = g.globalAlpha;
@@ -216,3 +224,20 @@ export function winLine(g, x1, y1, x2, y2, width, t = 1) {
   }
   g.restore();
 }
+
+/** 판 전체를 가운데 기준으로 rot×90° 돌려서 그린다 (그리기 전에 호출) */
+export function rotateCtx(g, size, rot) {
+  g.translate(size / 2, size / 2);
+  g.rotate((rot * Math.PI) / 2);
+  g.translate(-size / 2, -size / 2);
+}
+
+/** 화면에서 누른 자리를 돌리기 전 판 좌표로 되돌린다 */
+export function unrotate(pt, size, rot) {
+  let x = pt.x - size / 2, y = pt.y - size / 2;
+  for (let k = 0; k < rot; k++) [x, y] = [y, -x];
+  return { x: x + size / 2, y: y + size / 2 };
+}
+
+/** 자리의 돌 색 이름 → stone()에 넘기는 값 */
+export const kindOf = (name) => (name === 'black' || name === 'b' ? true : name === 'white' || name === 'w' ? false : name === 'r' ? 'red' : name === 'u' ? 'blue' : name);

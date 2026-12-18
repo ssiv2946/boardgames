@@ -2,19 +2,20 @@ import { RULES, canAct } from './rules/index.js';
 import { clone, finish } from './rules/common.js';
 import * as janggiRules from './rules/janggi.js';
 import * as badukRules from './rules/baduk.js';
-import { gomokuView, badukView } from './views/stones.js';
+import { gomokuView, badukView, gomokuNView } from './views/stones.js';
 import { chessView, loadPieces, piece as chessPiece, board as chessBoard } from './views/chess.js';
 import { janggiView, piece as janggiPiece } from './views/janggi.js';
 import { alkkagiView } from './views/alkkagi.js';
 import { orbitView } from './views/orbit.js';
+import { quoridorView } from './views/quoridor.js';
 import { hostRoom, joinRoom, makeCode, cleanCode } from './net.js';
 import { play, toggleSound, sound } from './sound.js';
 import { makeFx } from './fx.js';
 import { confetti, stopConfetti } from './confetti.js';
 import { stone as drawStone, wood } from './views/draw.js';
 
-const VIEWS = { gomoku: gomokuView, chess: chessView, janggi: janggiView, baduk: badukView, alkkagi: alkkagiView, orbit: orbitView };
-const BLURB = { gomoku: '다섯 알 먼저 잇기', chess: '체크메이트를 노려라', janggi: '초한의 대결', baduk: '집을 많이 지으면 승리', alkkagi: '튕겨서 떨어뜨리기', orbit: '오비토 방식 · 빙글 4목' };
+const VIEWS = { gomoku: gomokuView, chess: chessView, janggi: janggiView, baduk: badukView, alkkagi: alkkagiView, orbit: orbitView, quoridor: quoridorView, gomokuN: gomokuNView, alkkagiN: alkkagiView };
+const BLURB = { gomoku: '다섯 알 먼저 잇기', chess: '체크메이트를 노려라', janggi: '초한의 대결', baduk: '집을 많이 지으면 승리', alkkagi: '튕겨서 떨어뜨리기', orbit: '오비토 방식 · 빙글 4목', quoridor: '벽을 놓거나 말을 옮기기', gomokuN: '3~4명이 함께 두는 오목', alkkagiN: '3~4명이 한 판에서 튕기기' };
 const ASK = { undo: '한 수 무르기', draw: '무승부', judge: '점수 판정으로 끝내기', rematch: '새 판', swap: '자리 바꿔 새 판' };
 
 const $ = (id) => document.getElementById(id);
@@ -35,7 +36,7 @@ sessionStorage.setItem('bg-id', clientId);
 /** 지금 하고 있는 판 */
 let S = null; // { mode: 'local'|'host'|'guest', game, opts, state, history, hostSide, ply, seq }
 let net = null, room = null; // room = { code, status }
-const ui = { sel: null, drag: null, anim: null, fx: null, flip: false, turned: false, facing: false, confirm: matchMedia('(pointer: coarse)').matches };
+const ui = { sel: null, drag: null, anim: null, fx: null, flip: false, rot: 0, quarter: 0, turned: false, facing: false, confirm: matchMedia('(pointer: coarse)').matches };
 let picked = 'gomoku', waiting = false;
 
 /* ───────────── 공통 도우미 ───────────── */
@@ -62,7 +63,46 @@ function modal(text, buttons) {
 const confirmBox = (text, yes = '확인') => modal(text, [['취소', false], [yes, true, 'primary']]);
 
 const online = () => S && S.mode !== 'local';
-const mySide = () => (!online() ? null : S.mode === 'host' ? S.hostSide : 1 - S.hostSide);
+const nSeats = () => S?.state?.players || 2;
+/** 이 기기가 맡은 자리 (한 기기 모드에서는 null) */
+const mySide = () => (!online() ? null : S.mode === 'host' ? S.hostSide : (S.seat ?? 1 - S.hostSide));
+const winnersOf = (over) => over.winners ?? (over.winner == null ? [] : [over.winner]);
+
+/** 필요한 자리마다 사람이 들어와 있는가 */
+function hereAll() {
+  if (!online()) return true;
+  if (S.mode === 'guest') return S.here !== false;
+  const need = nSeats() - 1;
+  return (net?.ids() || []).filter((id) => S.seats?.[id] != null && S.seats[id] < nSeats() && S.seats[id] !== S.hostSide).length >= need;
+}
+
+/** 새로 들어온 참가자에게 빈 자리를 준다. 자리가 없으면 null */
+function assignSeat(id) {
+  S.seats ||= {};
+  S.order ||= [];
+  const n = nSeats(), valid = (k) => k != null && k < n && k !== S.hostSide;
+  if (valid(S.seats[id])) return S.seats[id];
+  const here = new Set(net?.ids() || []);
+  const free = Array.from({ length: n }, (_, k) => k).filter((k) => k !== S.hostSide);
+  const holder = (k) => Object.keys(S.seats).find((other) => other !== id && S.seats[other] === k);
+  let seat = free.find((k) => !holder(k));
+  // 연결이 끊긴 사람이 잡고 있는 자리는 새 사람에게 넘긴다
+  seat ??= free.find((k) => !here.has(holder(k)));
+  if (seat == null) return null;
+  const old = holder(seat);
+  if (old) { delete S.seats[old]; S.order = S.order.filter((x) => x !== old); }
+  S.seats[id] = seat;
+  if (!S.order.includes(id)) S.order.push(id);
+  return seat;
+}
+
+/** 게임이나 자리가 바뀌면 들어온 순서대로 자리를 다시 나눈다 */
+function reseat() {
+  const order = [...(S.order || [])];
+  S.seats = {};
+  S.order = [];
+  for (const id of order) if (assignSeat(id) == null) net?.kick(id);
+}
 /** 지금 이 기기에서 조작할 수 있는 편 */
 function actingSide() {
   if (!online()) return S.state.turn;
@@ -70,9 +110,9 @@ function actingSide() {
   if (S.state.game === 'baduk' && S.state.phase === 'score') return me;
   return S.state.turn === me ? me : null;
 }
-const mayAct = () => !!S && !S.state.over && !ui.anim && !waiting && actingSide() != null && (!online() || !!net?.connected);
+const mayAct = () => !!S && !S.state.over && !ui.anim && !waiting && actingSide() != null && (!online() || (!!net?.connected && hereAll()));
 const rules = () => RULES[S.game];
-const sideName = (i) => RULES[S.game].meta.sides[i];
+const sideName = (i) => { const m = RULES[S.game].meta; return m.seatName ? m.seatName(S.state, i) : m.sides[i]; };
 
 /* ───────────── 진행 ───────────── */
 function newState(game, opts) { return RULES[game].create(opts); }
@@ -84,7 +124,7 @@ function start(mode, game, opts, hostSide = 0) {
 }
 
 function resetUi() {
-  Object.assign(ui, { sel: null, drag: null, pend: null, anim: null, fx: null, turned: false });
+  Object.assign(ui, { sel: null, drag: null, pend: null, anim: null, fx: null, turned: false, quarter: 0 });
   stopConfetti();
   waiting = false;
 }
@@ -97,7 +137,7 @@ function commit(move, side) {
   const before = S.state;
   let next = null;
   try {
-    if (move.type === 'resign') next = before.over ? null : finish(clone(before), 1 - side, `${sideName(side)} 기권`);
+    if (move.type === 'resign') next = before.over || nSeats() > 2 ? null : finish(clone(before), 1 - side, `${sideName(side)} 기권`);
     else if (canAct(before, side, move)) next = rules().apply(before, move, side);
   } catch (e) {
     console.warn('잘못된 수', e);
@@ -129,8 +169,8 @@ function present(before, anim) {
     const ended = s.over && !before?.over;
     if (ended) {
       play('end', 1, 0.25);
-      const { winner } = s.over;
-      if (winner != null && (!online() || winner === mySide())) confetti();
+      const won = winnersOf(s.over);
+      if (won.length && (!online() || won.includes(mySide()))) confetti();
     }
     render();
     if (ended) announce();
@@ -150,6 +190,8 @@ function present(before, anim) {
     const delay = ui.fx ? (wooden ? 0.23 : 0.13) : 0;
     play(taken ? 'capture' : wooden ? 'move' : 'place', 1, delay);
     if (s.check) play('check', 1, delay + 0.12);
+  } else if (before && s.game === 'quoridor' && ui.fx) {
+    play(s.last.type === 'wall' ? 'place' : 'move', 1, 0.12);
   }
   after();
   if (ui.fx) runFx(ui.fx);
@@ -166,8 +208,8 @@ function runFx(fx) {
 }
 
 function announce() {
-  const { winner, reason } = S.state.over;
-  const who = winner == null ? '무승부' : online() ? (winner === mySide() ? '이겼어요! 🎉' : '졌어요') : `${sideName(winner)} 승리! 🎉`;
+  const { winner, reason, label } = S.state.over, won = winnersOf(S.state.over);
+  const who = !won.length ? '무승부' : online() ? (won.includes(mySide()) ? '이겼어요! 🎉' : '졌어요') : `${label || sideName(winner)} 승리! 🎉`;
   const s = S.state;
   setTimeout(async () => {
     if (!S || S.state !== s) return;
@@ -193,7 +235,7 @@ function submit(move) {
 
 /* ───────────── 무르기·새 판 같은 요청 ───────────── */
 /** by 편이 되돌릴 자기 수가 있는가 */
-const canUndo = (by) => !!rules().meta.undo && (online()
+const canUndo = (by) => !!rules().meta.undo && !(online() && nSeats() > 2) && (online()
   ? S.history.some((h) => h.turn === by && (S.state.phase === 'setup' || h.phase !== 'setup'))
   : S.history.length > 0);
 
@@ -209,7 +251,7 @@ function perform(kind, by) {
   } else if (kind === 'judge') {
     if (!before.over && before.game === 'janggi') setState(janggiRules.judge(before), before);
   } else if (kind === 'rematch' || kind === 'swap') {
-    if (kind === 'swap') S.hostSide = 1 - S.hostSide;
+    if (kind === 'swap') { S.hostSide = 1 - S.hostSide; reseat(); }
     S.history = [];
     closeModal?.(null);
     resetUi();
@@ -233,8 +275,12 @@ async function request(kind) {
   if (kind === 'undo' && !canUndo(mySide())) return toast('무를 수가 없어요');
   // 방장이 요청: 끝난 판의 새 판은 바로, 나머지는 상대 동의
   if (restart && S.state.over) return perform(kind, mySide());
+  if (restart && nSeats() > 2) {
+    if (!(await confirmBox('지금 판을 버리고 새로 시작할까요?', '새 판'))) return;
+    return perform(kind, mySide());
+  }
   S.asking = { kind, ply: S.ply };
-  net.send({ t: 'ask', kind });
+  net.broadcast({ t: 'ask', kind });
   toast('상대에게 물어보는 중…');
 }
 
@@ -245,7 +291,10 @@ async function askMe(kind) {
 /* ───────────── 온라인 ───────────── */
 function sync(anim) {
   if (S?.mode !== 'host') return;
-  net?.send({ t: 'sync', game: S.game, opts: S.opts, hostSide: S.hostSide, ply: S.ply, state: S.state, anim: anim || null });
+  const here = hereAll();
+  for (const id of net?.ids() || []) {
+    net.sendTo(id, { t: 'sync', game: S.game, opts: S.opts, hostSide: S.hostSide, ply: S.ply, state: S.state, anim: anim || null, seat: S.seats?.[id] ?? null, here });
+  }
 }
 
 function save() {
@@ -260,18 +309,22 @@ function setStatus(text) {
   renderRoom();
 }
 
-async function onHostMessage(msg) {
+async function onHostMessage(msg, id) {
   if (!S) return;
+  const seat = S.seats?.[id];
+  if (seat == null) return;
+  const reply = (text) => net?.sendTo(id, { t: 'toast', text });
   if (msg.t === 'move') {
-    const side = msg.move?.type === 'resign' ? 1 - S.hostSide : (S.state.game === 'baduk' && S.state.phase === 'score') || S.state.turn !== S.hostSide ? 1 - S.hostSide : null;
-    if (side == null || msg.ply !== S.ply || !msg.move || !commit(msg.move, side)) sync();
+    const mine = msg.move?.type === 'resign' || (S.state.game === 'baduk' && S.state.phase === 'score') || S.state.turn === seat;
+    if (!mine || msg.ply !== S.ply || !msg.move || !commit(msg.move, seat)) sync();
   } else if (msg.t === 'req' && Object.hasOwn(ASK, msg.kind)) {
-    if (msg.kind === 'undo' && !canUndo(1 - S.hostSide)) return net?.send({ t: 'toast', text: '무를 수가 없어요' });
+    if (nSeats() > 2 && msg.kind !== 'rematch') return;
+    if (msg.kind === 'undo' && !canUndo(seat)) return reply('무를 수가 없어요');
     const ply = S.ply, game = S.game;
     const ok = await askMe(msg.kind);
     if (!S) return;
-    if (ok && S.game === game && (S.ply === ply || msg.kind === 'rematch' || msg.kind === 'swap')) perform(msg.kind, 1 - S.hostSide);
-    else net?.send({ t: 'toast', text: ok ? '그사이 판이 진행됐어요' : '상대가 거절했어요' });
+    if (ok && S.game === game && (S.ply === ply || msg.kind === 'rematch' || msg.kind === 'swap')) perform(msg.kind, seat);
+    else reply(ok ? '그사이 판이 진행됐어요' : '상대가 거절했어요');
   } else if (msg.t === 'answer' && S.asking) {
     const { kind, ply } = S.asking;
     S.asking = null;
@@ -285,7 +338,7 @@ async function onGuestMessage(msg) {
     const before = S?.game === msg.game ? S.state : null;
     const fresh = !S || S.game !== msg.game || msg.ply === 0 || S.ply > msg.ply;
     const same = S && S.ply === msg.ply && S.game === msg.game;
-    S = { mode: 'guest', game: msg.game, opts: msg.opts, hostSide: msg.hostSide, ply: msg.ply, state: msg.state, history: [] };
+    S = { mode: 'guest', game: msg.game, opts: msg.opts, hostSide: msg.hostSide, ply: msg.ply, state: msg.state, history: [], seat: msg.seat, here: msg.here };
     waiting = false;
     if (same) return render(); // 거절된 수나 재접속: 화면만 다시
     ui.sel = null;
@@ -301,7 +354,7 @@ async function onGuestMessage(msg) {
     toast(String(msg.text).slice(0, 80));
   } else if (msg.t === 'full') {
     leave();
-    modal('이 방에는 이미 두 명이 있어요', [['확인', true, 'primary']]);
+    modal('이 방은 자리가 모두 찼어요', [['확인', true, 'primary']]);
   } else if (msg.t === 'bye') {
     leave();
     modal('방장이 방을 닫았어요', [['확인', true, 'primary']]);
@@ -310,19 +363,28 @@ async function onGuestMessage(msg) {
 
 const roomUrl = (code) => `${location.origin}${location.pathname}?room=${code}`;
 
+/** 방장 화면에 보이는 연결 상태 */
+function hostStatus(dropped = false) {
+  const n = nSeats();
+  if (n <= 2) return net?.connected ? '상대와 연결됨' : dropped ? '상대 연결이 끊겼어요 — 다시 들어오기를 기다려요' : '상대를 기다리는 중 — 링크를 보내 주세요';
+  const here = 1 + (net?.ids().length || 0);
+  return here >= n ? `${n}명 모두 연결됨` : `${here}/${n}명 연결됨 — 링크를 보내 주세요`;
+}
+
 function openRoom(code, resume) {
   room = { code, status: '방을 만드는 중…' };
   history.replaceState(null, '', `?room=${code}`);
   net = hostRoom(code, {
     resume,
-    ready: () => { setStatus(net.connected ? '상대와 연결됨' : '상대를 기다리는 중 — 링크를 보내 주세요'); save(); },
+    ready: () => { setStatus(hostStatus()); save(); },
+    hello: (id) => !!S && assignSeat(id) != null,
     taken: () => {
       if (resume) { leave(); return toast('방을 다시 열지 못했어요. 새로 만들어 주세요'); }
       net.close();
       openRoom(makeCode(), false);
     },
-    joined: () => { setStatus('상대와 연결됨'); toast('상대가 들어왔어요'); sync(); render(); },
-    left: () => { if (S) S.asking = null; setStatus('상대 연결이 끊겼어요 — 다시 들어오기를 기다려요'); render(); },
+    joined: (id) => { setStatus(hostStatus()); toast(nSeats() > 2 ? `${sideName(S.seats[id])} 자리에 참가했어요` : '상대가 들어왔어요'); save(); sync(); render(); },
+    left: () => { if (S) S.asking = null; setStatus(hostStatus(true)); sync(); render(); },
     message: onHostMessage,
     error: setStatus,
   });
@@ -374,7 +436,7 @@ function showScreen(name) {
   $('home').hidden = name !== 'home';
   $('game').hidden = name !== 'game';
   $('back').hidden = name === 'home';
-  if (name === 'home') { $('title').textContent = '보드게임 여섯판'; renderHome(); }
+  if (name === 'home') { $('title').textContent = '보드게임 모음'; renderHome(); }
 }
 
 function showGame() {
@@ -392,8 +454,10 @@ function renderHome() {
 
   const { meta } = RULES[picked];
   const saved = JSON.parse(localStorage.getItem(`bg-opt-${picked}`) || '{}');
+  const vals = Object.fromEntries(meta.options.map((o) => [o.key, saved[o.key] ?? o.choices[0][0]]));
+  const seatCount = meta.seats ? meta.seats(vals) : 2;
   const select = (key, label, choices) => el('label', {}, el('span', {}, label),
-    el('select', { id: `opt-${key}`, onchange: (e) => { saved[key] = e.target.value; localStorage.setItem(`bg-opt-${picked}`, JSON.stringify(saved)); } },
+    el('select', { id: `opt-${key}`, onchange: (e) => { saved[key] = e.target.value; localStorage.setItem(`bg-opt-${picked}`, JSON.stringify(saved)); if (meta.seats) renderHome(); } },
       ...choices.map(([v, text]) => el('option', { value: v, selected: saved[key] === v }, text))));
   $('options').replaceChildren(...meta.options.map((o) => select(o.key, o.label, o.choices)));
 
@@ -401,23 +465,28 @@ function renderHome() {
   const actions = [];
   if (room && S?.mode === 'host') {
     actions.push(el('button', { class: 'primary', onclick: () => {
-      S = { mode: 'host', game: picked, opts: opts(), hostSide: S.hostSide, state: newState(picked, opts()), history: [], ply: 0 };
+      S = { mode: 'host', game: picked, opts: opts(), hostSide: seatCount > 2 ? 0 : S.hostSide, state: newState(picked, opts()), history: [], ply: 0, seats: S.seats, order: S.order };
+      reseat();
       resetUi();
       showGame();
       sync();
       save();
     } }, `이 방에서 ${meta.name} 시작`), el('button', { onclick: showGame }, '하던 판으로'), el('button', { onclick: leave }, '방 닫기'));
   } else {
-    const side = el('select', { id: 'opt-side' },
-      el('option', { value: '0' }, `내가 ${meta.sides[0]} (먼저)`),
-      el('option', { value: '1' }, `내가 ${meta.sides[1]}`),
-      el('option', { value: 'r' }, '무작위'));
-    $('options').append(el('label', {}, el('span', {}, '온라인 내 편'), side));
+    if (seatCount === 2) {
+      const side = el('select', { id: 'opt-side' },
+        el('option', { value: '0' }, `내가 ${meta.sides[0]} (먼저)`),
+        el('option', { value: '1' }, `내가 ${meta.sides[1]}`),
+        el('option', { value: 'r' }, '무작위'));
+      $('options').append(el('label', {}, el('span', {}, '온라인 내 편'), side));
+    } else {
+      $('options').append(el('p', { class: 'hint' }, `온라인: 방장이 1번 자리에서 시작하고, 나머지 ${seatCount - 1}명이 링크로 들어오면 시작돼요. 한 기기에서는 ${seatCount}명이 돌아가며 해요.`));
+    }
     actions.push(
-      el('button', { class: 'primary', onclick: () => { history.replaceState(null, '', location.pathname); start('local', picked, opts()); } }, '이 기기에서 둘이 하기'),
+      el('button', { class: 'primary', onclick: () => { history.replaceState(null, '', location.pathname); start('local', picked, opts()); } }, seatCount > 2 ? `이 기기에서 ${seatCount}명이 하기` : '이 기기에서 둘이 하기'),
       el('button', { class: 'primary alt', onclick: () => {
         if (!window.Peer) return toast('온라인 기능을 불러오지 못했어요');
-        const v = $('opt-side').value;
+        const v = $('opt-side')?.value ?? '0';
         const hostSide = v === 'r' ? crypto.getRandomValues(new Uint8Array(1))[0] % 2 : +v;
         room = { code: makeCode() };
         start('host', picked, opts(), hostSide);
@@ -446,6 +515,23 @@ function icon(g, id) {
     g.strokeStyle = '#e6b566'; g.lineWidth = 5; g.strokeRect(22, 22, 76, 76);
     g.strokeStyle = '#6fd3c7'; g.strokeRect(47, 47, 26, 26);
     stone(22, 47, 12, true); stone(47, 98, 12, true); stone(73, 22, 12); stone(73, 73, 12);
+  } else if (id === 'gomokuN') {
+    grid();
+    stone(40, 40, 9.5, true); stone(60, 40, 9.5, false); stone(80, 40, 9.5, 'red'); stone(100, 40, 9.5, 'blue');
+    stone(60, 60, 9.5, true); stone(80, 60, 9.5, false); stone(100, 60, 9.5, 'red');
+    stone(80, 80, 9.5, true); stone(100, 80, 9.5, false); stone(100, 100, 9.5, true); stone(60, 80, 9.5, 'blue'); stone(40, 60, 9.5, 'red');
+  } else if (id === 'quoridor') {
+    plank();
+    for (let i = 0; i < 9; i++) { g.fillStyle = 'rgba(120,75,30,.55)'; g.beginPath(); g.roundRect(10 + (i % 3) * 34, 10 + ((i / 3) | 0) * 34, 28, 28, 4); g.fill(); }
+    g.fillStyle = '#5a3516';
+    g.beginPath(); g.roundRect(10, 38, 62, 6, 3); g.fill();
+    g.beginPath(); g.roundRect(72, 44, 6, 62, 3); g.fill();
+    stone(24, 92, 12, true); stone(58, 24, 12, false);
+  } else if (id === 'alkkagiN') {
+    plank();
+    for (const [x, y, k] of [[34, 98, true], [60, 98, true], [18, 36, false], [18, 62, false], [86, 22, 'red'], [60, 22, 'red'], [102, 62, 'blue'], [102, 88, 'blue']]) stone(x, y, 9.5, k);
+    stone(58, 60, 12, true);
+    g.strokeStyle = '#c8412b'; g.lineWidth = 5; g.beginPath(); g.moveTo(58, 52); g.lineTo(58, 36); g.moveTo(58, 36); g.lineTo(52, 43); g.moveTo(58, 36); g.lineTo(64, 43); g.stroke();
   } else { plank(); stone(34, 88, 17, true); stone(78, 44, 17); g.strokeStyle = '#c8412b'; g.lineWidth = 6; g.beginPath(); g.moveTo(47, 75); g.lineTo(64, 58); g.moveTo(64, 58); g.lineTo(50, 61); g.moveTo(64, 58); g.lineTo(61, 72); g.stroke(); g.lineWidth = 3; g.beginPath(); g.moveTo(94, 30); g.lineTo(108, 16); g.moveTo(99, 40); g.lineTo(114, 32); g.moveTo(84, 24); g.lineTo(90, 8); g.stroke(); }
 }
 
@@ -471,10 +557,14 @@ function playerInfo(side) {
     return `따낸 돌 ${s.caps[side]}${side === 1 ? ` · 덤 ${s.komi}` : ''}`;
   }
   if (s.game === 'orbit') return `남은 구슬 ${8 - s.board.filter((c) => c === (side === 0 ? 'b' : 'w')).length}`;
-  if (s.game === 'alkkagi') {
+  if (s.game === 'alkkagi' || s.game === 'alkkagiN') {
     const balls = ui.anim ? ui.anim.balls : s.pieces;
-    return `남은 알 ${balls.filter((p) => p.side === side && p.alive).length}`;
+    const mine = balls.filter((p) => p.side === side && p.alive);
+    const king = s.king && mine.some((p) => p.king) ? ' · 👑' : '';
+    return `${s.team ? `${side % 2 ? '백' : '흑'} 팀 · ` : ''}남은 알 ${mine.length}${king}`;
   }
+  if (s.game === 'gomokuN') return s.team ? `${side % 2 ? '백' : '흑'} 팀` : '';
+  if (s.game === 'quoridor') return `남은 벽 ${s.walls[side]}`;
   return '';
 }
 
@@ -493,33 +583,42 @@ function captured(board, side) {
   return lead > 0 ? [...pics, el('span', { class: 'lead' }, `+${lead}`)] : pics;
 }
 
+/** 3~4명 게임: 모두의 이름표를 한 줄에 */
+function renderRoster(node) {
+  node.className = 'roster';
+  delete node.dataset.side;
+  node.replaceChildren(...Array.from({ length: nSeats() }, (_, seat) => { const item = el('div'); renderPlayer(item, seat); return item; }));
+}
+
 function renderPlayer(node, side) {
   const s = S.state;
   const turn = !s.over && s.turn === side && !(s.phase === 'score');
   node.className = `player${turn ? ' turn' : ''}`;
   node.dataset.side = side;
+  const color = s.cols?.[side];
   const name = `${sideName(side)}${online() ? (side === mySide() ? ' (나)' : ' (상대)') : ''}`;
   node.replaceChildren(
-    el('i', { class: `chip ${S.game} s${side}` }),
+    el('i', { class: `chip ${S.game} s${side}${color ? ` c-${color === 'b' ? 'black' : color === 'w' ? 'white' : color === 'r' ? 'red' : color === 'u' ? 'blue' : color}` : ''}` }),
     el('b', {}, name),
     el('span', { class: 'info' }, ...[playerInfo(side)].flat()),
-    el('em', {}, s.over ? (s.over.winner === side && !ui.anim ? '승리' : '') : turn ? '차례' : s.phase === 'score' && s.accept[side] ? '계가 동의' : ''),
+    el('em', {}, s.over ? (winnersOf(s.over).includes(side) && !ui.anim ? '승리' : '') : turn ? '차례' : s.phase === 'score' && s.accept[side] ? '계가 동의' : ''),
   );
 }
 
 function statusText() {
   const s = S.state;
   if (ui.anim) return VIEWS[S.game].busy;
-  if (s.over) return `${s.over.winner == null ? '무승부' : `${sideName(s.over.winner)} 승리`} · ${s.over.reason}`;
-  if (online() && !net?.connected) return S.mode === 'host' ? '상대를 기다리는 중' : '다시 연결하는 중';
+  if (s.over) return `${!winnersOf(s.over).length ? '무승부' : `${s.over.label || sideName(s.over.winner)} 승리`} · ${s.over.reason}`;
+  if (online() && !net?.connected) return S.mode === 'host' ? (nSeats() > 2 ? `참가자를 기다리는 중 (${1 + (net?.ids().length || 0)}/${nSeats()})` : '상대를 기다리는 중') : '다시 연결하는 중';
+  if (online() && !hereAll()) return S.mode === 'host' ? `참가자를 기다리는 중 (${1 + net.ids().length}/${nSeats()})` : '다른 참가자를 기다리는 중';
   if (s.phase === 'setup') return `${sideName(s.turn)}의 상차림을 골라 주세요`;
   if (s.phase === 'score') return '계가: 죽은 돌을 눌러 표시한 뒤 둘 다 동의하세요';
-  const whose = online() ? (s.turn === mySide() ? '내 차례' : '상대 차례') : `${sideName(s.turn)} 차례`;
+  const whose = online() ? (s.turn === mySide() ? '내 차례' : nSeats() > 2 ? `${sideName(s.turn)} 차례` : '상대 차례') : `${sideName(s.turn)} 차례`;
   if (s.bikjang) return `${whose} · 빅장! 풀거나 받아야 해요`;
   if (s.check) return `${whose} · ${S.game === 'janggi' ? '장군!' : '체크!'}`;
   if (S.game === 'janggi' && !s.last && s.passes) return `${whose} · 상대가 한 수 쉬었어요`;
   if (S.game === 'baduk' && s.passes) return `${whose} · 상대가 패스했어요`;
-  if (S.game === 'alkkagi' && (!online() || s.turn === mySide())) return `${whose} · 알을 당겼다가 놓으세요`;
+  if ((S.game === 'alkkagi' || S.game === 'alkkagiN') && (!online() || s.turn === mySide())) return `${whose} · 알을 당겼다가 놓으세요`;
   if (VIEWS[S.game].hint && mayAct()) return `${whose} · ${VIEWS[S.game].hint(s, ui)}`;
   return whose;
 }
@@ -529,6 +628,7 @@ function controls() {
   const btn = (label, fn, on = true, cls = '') => list.push(el('button', { class: cls, disabled: !on, onclick: fn }, label));
   const can = mayAct();
   const meGone = online() && !net?.connected;
+  const multi = nSeats() > 2;
 
   for (const item of VIEWS[S.game].controls?.(s, ui, api, can) || []) btn(...item);
   if (ui.sel != null && VIEWS[S.game].grid && can) btn('여기에 두기', () => submit({ type: 'place', i: ui.sel }), true, 'primary');
@@ -548,12 +648,12 @@ function controls() {
     }
   }
   if (!s.over) {
-    if (rules().meta.undo) btn('무르기', () => request('undo'), !meGone && !ui.anim && (S.mode === 'guest' || canUndo(online() ? mySide() : s.turn)));
-    if (S.game !== 'alkkagi' && s.phase !== 'setup') btn('무승부', () => request('draw'), !meGone);
-    btn('기권', async () => { if (await confirmBox('정말 기권할까요?', '기권')) submit({ type: 'resign' }); }, !meGone && !ui.anim);
+    if (rules().meta.undo && !(multi && online())) btn('무르기', () => request('undo'), !meGone && !ui.anim && (S.mode === 'guest' || canUndo(online() ? mySide() : s.turn)));
+    if (S.game !== 'alkkagi' && !multi && s.phase !== 'setup') btn('무승부', () => request('draw'), !meGone);
+    if (!multi) btn('기권', async () => { if (await confirmBox('정말 기권할까요?', '기권')) submit({ type: 'resign' }); }, !meGone && !ui.anim);
   }
   btn('새 판', () => request('rematch'), true, s.over ? 'primary' : '');
-  if (online()) btn('자리 바꿔 새 판', () => request('swap'));
+  if (online() && !multi) btn('자리 바꿔 새 판', () => request('swap'));
   if (S.mode !== 'guest') btn('다른 게임', async () => {
     if (S.mode === 'host') { showScreen('home'); return; }
     if (!s.over && S.history.length && !(await confirmBox('지금 판을 버리고 나갈까요?', '나가기'))) return;
@@ -563,12 +663,16 @@ function controls() {
 
   const toggles = [];
   const toggle = (label, key) => toggles.push(el('button', { class: ui[key] ? 'on' : '', 'aria-pressed': String(!!ui[key]), onclick: () => { ui[key] = !ui[key]; ui.sel = null; render(); } }, label));
-  if (['chess', 'janggi', 'alkkagi'].includes(S.game)) toggle('판 뒤집기', 'turned');
+  if (['chess', 'janggi'].includes(S.game)) toggle('판 뒤집기', 'turned');
+  if (VIEWS[S.game].rotates) {
+    toggles.push(el('button', { class: ui.quarter ? 'on' : '', 'aria-pressed': String(!!ui.quarter),
+      onclick: () => { ui.quarter = (ui.quarter + (multi ? 1 : 2)) % 4; ui.sel = null; render(); } }, multi ? '판 돌리기' : '판 뒤집기'));
+  }
   if (!online() && ['chess', 'janggi'].includes(S.game)) {
     toggles.push(el('button', { class: facingPref(S.game) ? 'on' : '', 'aria-pressed': String(facingPref(S.game)),
       onclick: () => { localStorage.setItem(`bg-facing-${S.game}`, facingPref(S.game) ? 'off' : 'on'); ui.sel = null; render(); } }, '마주 앉기 (말 돌리기)'));
   }
-  if (VIEWS[S.game].grid) toggle('두 번 눌러 착수', 'confirm');
+  if (VIEWS[S.game].grid || VIEWS[S.game].twoTap) toggle('두 번 눌러 착수', 'confirm');
   $('toggles').replaceChildren(...toggles);
 }
 
@@ -579,6 +683,7 @@ function render() {
     $('title').textContent = '방 참가';
     $('board-wrap').hidden = true;
     for (const id of ['top', 'bottom', 'controls', 'toggles']) $(id).replaceChildren();
+    $('bottom').hidden = false;
     $('top').className = $('bottom').className = 'player gone';
     $('status').textContent = '방장을 기다리는 중…';
     $('controls').replaceChildren(el('button', { onclick: leave }, '나가기'));
@@ -587,13 +692,20 @@ function render() {
   $('board-wrap').hidden = false;
   $('title').textContent = rules().meta.name;
   const flipBase = online() ? mySide() === 1 : false;
-  ui.flip = ['chess', 'janggi', 'alkkagi'].includes(S.game) && flipBase !== ui.turned;
+  ui.flip = ['chess', 'janggi'].includes(S.game) && flipBase !== ui.turned;
+  // 자리마다 내 변이 아래로 오도록 판을 돌린다 (0=아래, 1=왼쪽, 2=위, 3=오른쪽)
+  const n = nSeats(), edge = (seat) => (n === 2 ? seat * 2 : seat);
+  ui.rot = VIEWS[S.game].rotates ? ((online() ? [0, 3, 2, 1][edge(mySide() ?? 0)] : 0) + ui.quarter) % 4 : 0;
   // 한 기기에서는 위쪽 사람의 말이 그 사람을 보도록 돌린다 (체스는 기본 켜짐)
   ui.facing = !online() && facingPref(S.game);
   // 온라인에서는 내 이름표가 항상 아래
   const bottom = online() ? mySide() : ui.flip ? 1 : 0;
-  renderPlayer($('top'), 1 - bottom);
-  renderPlayer($('bottom'), bottom);
+  $('bottom').hidden = n > 2;
+  if (n > 2) renderRoster($('top'));
+  else {
+    renderPlayer($('top'), 1 - bottom);
+    renderPlayer($('bottom'), bottom);
+  }
   $('status').textContent = statusText();
   controls();
   resize();
@@ -630,7 +742,7 @@ function redraw() {
   g.setTransform(canvas.width / w, 0, 0, canvas.width / w, 0, 0);
   ui.canAct = mayAct();
   VIEWS[S.game].draw(g, S.state, ui);
-  if (ui.anim && S.game === 'alkkagi') for (const node of [$('top'), $('bottom')]) node.querySelector('.info').textContent = playerInfo(+node.dataset.side);
+  if (ui.anim && (S.game === 'alkkagi' || S.game === 'alkkagiN')) for (const node of document.querySelectorAll('.player[data-side]')) node.querySelector('.info').textContent = playerInfo(+node.dataset.side);
 }
 
 const api = {
@@ -656,7 +768,11 @@ canvas.addEventListener('pointerdown', (e) => {
   canvas.setPointerCapture(e.pointerId);
   VIEWS[S.game].down?.(point(e), api);
 });
-canvas.addEventListener('pointermove', (e) => { if (S && pressed && e.isPrimary) VIEWS[S.game].move?.(point(e), api); });
+canvas.addEventListener('pointermove', (e) => {
+  if (!S || !e.isPrimary) return;
+  if (pressed) VIEWS[S.game].move?.(point(e), api);
+  else if (e.pointerType === 'mouse') VIEWS[S.game].hover?.(point(e), api);
+});
 canvas.addEventListener('pointerup', (e) => {
   if (!S || !pressed || !e.isPrimary) return;
   pressed = false;

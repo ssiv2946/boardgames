@@ -40,7 +40,7 @@ header h1 { flex: 1; font-size: 1.15rem; letter-spacing: -.01em; }
 header button { min-width: 42px; padding: 6px 10px; }
 
 #home { max-width: 760px; margin: 0 auto; padding: 8px 14px 40px; display: flex; flex-direction: column; gap: 16px; }
-#cards { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
+#cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
 .card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 8px; border-radius: 16px; }
 .card canvas { width: 100%; max-width: 96px; height: auto; border-radius: 12px; }
 .card b { font-size: 1.05rem; }
@@ -131,3 +131,12 @@ button.primary { background-image: linear-gradient(rgba(255,255,255,.28), rgba(2
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+.chip.c-black { background: #16161a; border-color: #777; }
+.chip.c-white { background: #f4f1e8; border-color: #aaa; }
+.chip.c-red { background: #d9382c; border-color: #ffb1a8; }
+.chip.c-blue { background: #3b6bdc; border-color: #a9c3ff; }
+.roster { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; }
+.roster .player { padding: 6px 10px; min-height: 38px; }
+.roster .player .info { flex-basis: 100%; order: 5; font-size: .8rem; }
+.hint { color: var(--dim); font-size: .85rem; line-height: 1.5; }
