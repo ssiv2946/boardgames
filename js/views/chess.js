@@ -24,27 +24,25 @@ export function loadPieces(onLoad) {
 const at = (i, flip) => { const j = flip ? 63 - i : i; return [(j % 8) * 100, (j >> 3) * 100]; };
 
 /** 그림자를 미리 입힌 말 그림 */
-function sprite(p) {
+function sprite(p, turned) {
   const img = images[p];
   if (!img || !img.complete || !img.naturalWidth) return null;
-  return cached(`chess:${p}`, 240, 240, (c) => {
+  return cached(`chess:${p}:${turned ? 1 : 0}`, 240, 240, (c) => {
+    // 그림자는 변환의 영향을 받지 않아서, 뒤집힌 말도 빛은 같은 쪽에서 온다
     c.shadowColor = 'rgba(35,18,4,.5)';
     c.shadowBlur = 10;
     c.shadowOffsetX = 3;
     c.shadowOffsetY = 9;
+    if (turned) { c.translate(120, 116); c.rotate(Math.PI); c.translate(-120, -116); }
     c.drawImage(img, 20, 16, 200, 200);
   });
 }
 
 export function piece(g, p, x, y, size, turned) {
-  const pic = sprite(p);
+  const pic = sprite(p, turned);
   if (!pic) return;
-  g.save();
-  g.translate(x + size / 2, y + size / 2);
-  if (turned) g.rotate(Math.PI);
   const full = size * 1.128; // 여백을 뺀 말 크기가 칸의 94%
-  g.drawImage(pic, -full / 2, -full / 2 + full * 0.017, full, full);
-  g.restore();
+  g.drawImage(pic, x + size / 2 - full / 2, y + size / 2 - full / 2 + full * 0.017, full, full);
 }
 
 export function board() {

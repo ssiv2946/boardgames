@@ -449,6 +449,8 @@ function icon(g, id) {
   } else { plank(); stone(34, 88, 17, true); stone(78, 44, 17); g.strokeStyle = '#c8412b'; g.lineWidth = 6; g.beginPath(); g.moveTo(47, 75); g.lineTo(64, 58); g.moveTo(64, 58); g.lineTo(50, 61); g.moveTo(64, 58); g.lineTo(61, 72); g.stroke(); g.lineWidth = 3; g.beginPath(); g.moveTo(94, 30); g.lineTo(108, 16); g.moveTo(99, 40); g.lineTo(114, 32); g.moveTo(84, 24); g.lineTo(90, 8); g.stroke(); }
 }
 
+const facingPref = (game) => (localStorage.getItem(`bg-facing-${game}`) ?? (game === 'chess' ? 'on' : 'off')) === 'on';
+
 function renderRoom() {
   const bar = $('room');
   bar.hidden = !(room && online());
@@ -562,7 +564,10 @@ function controls() {
   const toggles = [];
   const toggle = (label, key) => toggles.push(el('button', { class: ui[key] ? 'on' : '', 'aria-pressed': String(!!ui[key]), onclick: () => { ui[key] = !ui[key]; ui.sel = null; render(); } }, label));
   if (['chess', 'janggi', 'alkkagi'].includes(S.game)) toggle('판 뒤집기', 'turned');
-  if (!online() && ['chess', 'janggi'].includes(S.game)) toggle('마주 앉기', 'facing');
+  if (!online() && ['chess', 'janggi'].includes(S.game)) {
+    toggles.push(el('button', { class: facingPref(S.game) ? 'on' : '', 'aria-pressed': String(facingPref(S.game)),
+      onclick: () => { localStorage.setItem(`bg-facing-${S.game}`, facingPref(S.game) ? 'off' : 'on'); ui.sel = null; render(); } }, '마주 앉기 (말 돌리기)'));
+  }
   if (VIEWS[S.game].grid) toggle('두 번 눌러 착수', 'confirm');
   $('toggles').replaceChildren(...toggles);
 }
@@ -583,8 +588,8 @@ function render() {
   $('title').textContent = rules().meta.name;
   const flipBase = online() ? mySide() === 1 : false;
   ui.flip = ['chess', 'janggi', 'alkkagi'].includes(S.game) && flipBase !== ui.turned;
-  if (!online()) ui.facing &&= ['chess', 'janggi'].includes(S.game);
-  else ui.facing = false;
+  // 한 기기에서는 위쪽 사람의 말이 그 사람을 보도록 돌린다 (체스는 기본 켜짐)
+  ui.facing = !online() && facingPref(S.game);
   // 온라인에서는 내 이름표가 항상 아래
   const bottom = online() ? mySide() : ui.flip ? 1 : 0;
   renderPlayer($('top'), 1 - bottom);
