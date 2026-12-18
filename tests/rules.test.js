@@ -368,3 +368,13 @@ test('다인 알까기: 팀전은 한 팀의 알이 모두 없어지면 끝난�
   assert.deepEqual(t.over.winners, [0, 2]);
   assert.equal(t.over.label, '흑 팀');
 });
+
+// ---------- 채팅 ----------
+import { cleanText, MAX_TEXT } from '../js/chat.js';
+test('채팅: 공백을 정리하고 길이를 제한하며 빈 글은 버린다', () => {
+  assert.equal(cleanText('  안녕   하세요\n\n '), '안녕 하세요');
+  assert.equal(cleanText('   \n '), null);
+  assert.equal(cleanText(null), null);
+  assert.equal(cleanText('가'.repeat(500)).length, MAX_TEXT);
+  assert.equal(cleanText('<img src=x onerror=alert(1)>'), '<img src=x onerror=alert(1)>', '글자 그대로 두고 화면에서 textContent로만 넣는다');
+});

@@ -1,3 +1,4 @@
+import { createChat } from './chat.js';
 import { RULES, canAct } from './rules/index.js';
 import { clone, finish } from './rules/common.js';
 import * as janggiRules from './rules/janggi.js';
@@ -300,8 +301,29 @@ function sync(anim) {
 function save() {
   if (S?.mode !== 'host') return;
   try {
-    sessionStorage.setItem('bg-host', JSON.stringify({ code: room.code, S: { ...S, asking: null, history: S.history.slice(-100) } }));
+    sessionStorage.setItem('bg-host', JSON.stringify({ code: room.code, chat: chat.log.slice(-100), S: { ...S, asking: null, history: S.history.slice(-100) } }));
   } catch { /* 저장 공간 부족 */ }
+}
+
+/* ───────────── 채팅 ───────────── */
+const chat = createChat({
+  myId: () => (S?.mode === 'host' ? 'host' : clientId),
+  toast,
+  send(text) {
+    if (S?.mode === 'host') return hostChat('host', S.hostSide, text);
+    if (!net?.connected) return toast('연결이 끊겨 보낼 수 없어요');
+    net.send({ t: 'chat', text });
+  },
+});
+
+/** 방장: 받은 글을 검사해 기록하고 모두에게 보낸다 */
+function hostChat(cid, seat, text) {
+  if (!S || seat == null) return;
+  const m = chat.accept(cid, sideName(seat), text);
+  if (!m) return;
+  chat.add(m);
+  net?.broadcast({ t: 'chat', m });
+  save();
 }
 
 function setStatus(text) {
@@ -314,6 +336,7 @@ async function onHostMessage(msg, id) {
   const seat = S.seats?.[id];
   if (seat == null) return;
   const reply = (text) => net?.sendTo(id, { t: 'toast', text });
+  if (msg.t === 'chat') return hostChat(id, seat, msg.text);
   if (msg.t === 'move') {
     const mine = msg.move?.type === 'resign' || (S.state.game === 'baduk' && S.state.phase === 'score') || S.state.turn === seat;
     if (!mine || msg.ply !== S.ply || !msg.move || !commit(msg.move, seat)) sync();
@@ -350,6 +373,10 @@ async function onGuestMessage(msg) {
   } else if (msg.t === 'ask' && Object.hasOwn(ASK, msg.kind)) {
     const ok = await askMe(msg.kind);
     net?.send({ t: 'answer', ok });
+  } else if (msg.t === 'chat') {
+    chat.add(msg.m);
+  } else if (msg.t === 'chatlog') {
+    chat.setLog(msg.log);
   } else if (msg.t === 'toast') {
     toast(String(msg.text).slice(0, 80));
   } else if (msg.t === 'full') {
@@ -372,6 +399,7 @@ function hostStatus(dropped = false) {
 }
 
 function openRoom(code, resume) {
+  if (!resume) chat.reset();
   room = { code, status: '방을 만드는 중…' };
   history.replaceState(null, '', `?room=${code}`);
   net = hostRoom(code, {
@@ -383,7 +411,7 @@ function openRoom(code, resume) {
       net.close();
       openRoom(makeCode(), false);
     },
-    joined: (id) => { setStatus(hostStatus()); toast(nSeats() > 2 ? `${sideName(S.seats[id])} 자리에 참가했어요` : '상대가 들어왔어요'); save(); sync(); render(); },
+    joined: (id) => { net.sendTo(id, { t: 'chatlog', log: chat.log }); setStatus(hostStatus()); toast(nSeats() > 2 ? `${sideName(S.seats[id])} 자리에 참가했어요` : '상대가 들어왔어요'); save(); sync(); render(); },
     left: () => { if (S) S.asking = null; setStatus(hostStatus(true)); sync(); render(); },
     message: onHostMessage,
     error: setStatus,
@@ -394,6 +422,7 @@ function join(code) {
   net?.close();
   S = null;
   resetUi();
+  chat.reset();
   room = { code, status: '방에 연결하는 중…' };
   history.replaceState(null, '', `?room=${code}`);
   net = joinRoom(code, clientId, {
@@ -408,6 +437,7 @@ function join(code) {
 
 function leave() {
   closeModal?.(null);
+  chat.reset();
   net?.close();
   net = null;
   room = null;
@@ -540,6 +570,7 @@ const facingPref = (game) => (localStorage.getItem(`bg-facing-${game}`) ?? (game
 function renderRoom() {
   const bar = $('room');
   bar.hidden = !(room && online());
+  chat.enable(!bar.hidden);
   if (bar.hidden) return;
   const ok = !!net?.connected;
   bar.className = ok ? 'ok' : '';
@@ -820,6 +851,7 @@ loadPieces(() => { if (S?.game === 'chess') redraw(); });
   if (saved?.code === code && RULES[saved.S?.game]) {
     // 방장이 새로고침한 경우: 하던 판을 그대로 연다
     S = saved.S;
+    chat.setLog(saved.chat);
     room = { code };
     openRoom(code, true);
     showGame();
